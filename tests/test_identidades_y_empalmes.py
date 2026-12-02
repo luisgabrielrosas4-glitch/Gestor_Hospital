@@ -13,6 +13,7 @@ from src.autenticacion import AutenticacionService, SinSesion
 from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
 import src.servidor as api
+from tests.apoyo import base_de_prueba
 
 DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
 BASE=Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ class IdentidadesYEmpalmes(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.db=Path(self.tmp.name)/'hospital.sqlite3'
+        self.db=base_de_prueba()
         self.svc=HospitalService(self.db,DATA)
         self.auth=AutenticacionService(self.db)
         self.fecha=(self.svc.hoy()+timedelta(days=4)).isoformat()
@@ -106,7 +107,7 @@ class IdentidadesYEmpalmes(unittest.TestCase):
 class PruebasAPIIdentidades(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.db=Path(self.tmp.name)/'hospital.sqlite3'
+        self.db=base_de_prueba()
         self.svc=HospitalService(self.db,DATA)
         self.auth=AutenticacionService(self.db)
         self.fecha=(self.svc.hoy()+timedelta(days=3)).isoformat()

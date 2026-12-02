@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from src.autenticacion import AutenticacionService
 from src.operaciones_extra import HospitalService
 import src.servidor as servidor
+from tests.apoyo import base_de_prueba
 
 DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
 BASE=Path(__file__).resolve().parents[1]
@@ -20,8 +21,8 @@ class TestVistasCalendario(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.servicio=HospitalService(Path(self.tmp.name)/'hospital.sqlite3', DATA)
-        self.auth=AutenticacionService(self.servicio.db_path)
+        self.servicio=HospitalService(base_de_prueba(), DATA)
+        self.auth=AutenticacionService(self.servicio.cadena_conexion)
         self.fecha=(self.servicio.hoy()+timedelta(days=3)).isoformat()
 
     def test_hay_tres_medicos_que_pueden_iniciar_sesion(self):
@@ -34,8 +35,8 @@ class TestVistasCalendario(unittest.TestCase):
         with self.auth._con() as con:
             con.execute("DELETE FROM usuarios WHERE usuario IN ('doctor_carlos','doctora_sofia')")
         self.assertEqual(len(self.auth.usuarios()),4)
-        AutenticacionService(self.servicio.db_path)
-        AutenticacionService(self.servicio.db_path)
+        AutenticacionService(self.servicio.cadena_conexion)
+        AutenticacionService(self.servicio.cadena_conexion)
         self.assertEqual(len(self.auth.usuarios()),6)
         self.assertEqual(self.auth.login('doctor_carlos','Demo2026!')['usuario']['doctor_id'],'MED002')
 

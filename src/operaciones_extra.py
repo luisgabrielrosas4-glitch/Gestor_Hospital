@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import smtplib
-import sqlite3
 import ssl
 from datetime import date, datetime, timezone, timedelta
 from email.message import EmailMessage
@@ -12,112 +11,21 @@ from dataclasses import asdict
 from .gestor_citas import Cita, HORARIO_LABORAL, formatear_hora
 from .mvp import HospitalService as BaseHospital, Doctor, ReglaNegocioError
 from .especialidades import normalizar
-from . import sqlserver_backend as sqlserver
+from . import basedatos
 
 
 class HospitalService(BaseHospital):
     def _inicializar(self):
         super()._inicializar()
-        if sqlserver.activado():
-            # Esquema externo creado en BaseHospital. Conservar folios y cuentas.
-            with self._conexion() as con:
-                con.execute("""UPDATE citas SET estado='pendiente_reagendar'
-                    WHERE estado='cancelada' AND cancelacion_motivo='Baja del médico' AND fecha>=?""",
-                    (self.hoy().isoformat(),))
-                con.execute("""UPDATE citas SET estado='pendiente_reagendar',cancelacion_motivo='Baja del médico'
-                    WHERE estado='programada' AND fecha>=? AND doctor_id IN
-                    (SELECT id FROM doctores WHERE activo=0)""",(self.hoy().isoformat(),))
-            return
-        with self._conexion() as con:
-            fields = {row['name'] for row in con.execute('PRAGMA table_info(pacientes)')}
-            if 'correo' not in fields:
-                con.execute("ALTER TABLE pacientes ADD COLUMN correo TEXT NOT NULL DEFAULT ''")
-            fields = {row['name'] for row in con.execute('PRAGMA table_info(citas)')}
-            if 'cancelacion_motivo' not in fields:
-                con.execute("ALTER TABLE citas ADD COLUMN cancelacion_motivo TEXT NOT NULL DEFAULT ''")
-            if 'especialidad' not in fields:
-                con.execute("ALTER TABLE citas ADD COLUMN especialidad TEXT NOT NULL DEFAULT ''")
-            # No recalcular la especialidad cuando una cita cambia de médico.
-            # La especialidad que motivó la consulta pertenece a la cita.
-            con.execute('''UPDATE citas SET especialidad=COALESCE(
-                (SELECT d.especialidad FROM doctores d WHERE d.id=citas.doctor_id),'')
-                WHERE especialidad='' ''')
-            fields = {row['name'] for row in con.execute('PRAGMA table_info(doctores)')}
-            if 'activo' not in fields:
-                con.execute('ALTER TABLE doctores ADD COLUMN activo INTEGER NOT NULL DEFAULT 1')
-            con.executescript('''
-                CREATE TABLE IF NOT EXISTS ausencias (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                  fecha TEXT NOT NULL, motivo TEXT NOT NULL,
-                  creado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                  UNIQUE(doctor_id,fecha)
-                );
-                CREATE TABLE IF NOT EXISTS notificaciones (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  paciente_id INTEGER NOT NULL REFERENCES pacientes(id),
-                  cita_id INTEGER NOT NULL REFERENCES citas(id),
-                  tipo TEXT NOT NULL, mensaje TEXT NOT NULL,
-                  creado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                  leida INTEGER NOT NULL DEFAULT 0
-                );
-                CREATE INDEX IF NOT EXISTS idx_notificaciones_paciente
-                  ON notificaciones(paciente_id,creado_en);
-                CREATE TABLE IF NOT EXISTS suspensiones_doctor (
-                  doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                  usuario_id INTEGER NOT NULL ,
-                  PRIMARY KEY(doctor_id,usuario_id)
-                );
-            ''')
-        self._actualizar_estados_citas()
-
-    def _actualizar_estados_citas(self):
-        # SQLite does not support ALTER TABLE to expand a CHECK constraint.
-        # Keep every appointment id and dependent notification in the original database.
-        conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute('PRAGMA foreign_keys=OFF')
-            schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='citas'").fetchone()['sql']
-            if 'pendiente_reagendar' not in schema:
-                conn.execute('BEGIN IMMEDIATE')
-                try:
-                    conn.execute('''CREATE TABLE citas_upgrade (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                        paciente_id INTEGER NOT NULL REFERENCES pacientes(id),
-                        fecha TEXT NOT NULL, inicio INTEGER NOT NULL, duracion INTEGER NOT NULL,
-                        estado TEXT NOT NULL DEFAULT 'programada'
-                          CHECK(estado IN ('programada','cancelada','pendiente_reagendar')),
-                        cancelacion_motivo TEXT NOT NULL DEFAULT '',
-                        especialidad TEXT NOT NULL DEFAULT ''
-                    )''')
-                    conn.execute('''INSERT INTO citas_upgrade
-                        (id,doctor_id,paciente_id,fecha,inicio,duracion,estado,cancelacion_motivo,especialidad)
-                        SELECT id,doctor_id,paciente_id,fecha,inicio,duracion,estado,
-                               cancelacion_motivo,especialidad FROM citas''')
-                    conn.execute('DROP TABLE citas')
-                    conn.execute('ALTER TABLE citas_upgrade RENAME TO citas')
-                    conn.execute('CREATE INDEX idx_citas_agenda ON citas(doctor_id,fecha,estado,inicio)')
-                    conn.execute('COMMIT')
-                except Exception:
-                    conn.execute('ROLLBACK')
-                    raise
-            conn.execute('PRAGMA foreign_keys=ON')
-            if conn.execute('PRAGMA foreign_key_check').fetchone() is not None:
-                raise RuntimeError('Citas con referencias inválidas después de migrar')
-            # Existing offboarding cancellations scheduled for the future remain actionable.
-            conn.execute('''UPDATE citas SET estado='pendiente_reagendar'
-                WHERE estado='cancelada' AND cancelacion_motivo='Baja del médico'
-                AND fecha>=?''', (self.hoy().isoformat(),))
-            # Reparar agendas antiguas con un médico ya dado de baja.
-            conn.execute('''UPDATE citas SET estado='pendiente_reagendar',
-                cancelacion_motivo='Baja del médico'
-                WHERE estado='programada' AND fecha>=?
-                AND doctor_id IN (SELECT id FROM doctores WHERE activo=0)''',
-                (self.hoy().isoformat(),))
-        finally:
-            conn.close()
+        hoy = self.hoy().isoformat()
+        with self._conexion() as con, con.transaccion():
+            # Las cancelaciones futuras por baja siguen pendientes de reagendar.
+            con.execute("""UPDATE citas SET estado='pendiente_reagendar'
+                WHERE estado='cancelada' AND cancelacion_motivo=N'Baja del médico' AND fecha>=?""", (hoy,))
+            # Reparar agendas con un médico ya dado de baja.
+            con.execute("""UPDATE citas SET estado='pendiente_reagendar',cancelacion_motivo=N'Baja del médico'
+                WHERE estado='programada' AND fecha>=? AND doctor_id IN
+                (SELECT id FROM doctores WHERE activo=0)""", (hoy,))
 
     @staticmethod
     def ahora():
@@ -190,69 +98,45 @@ class HospitalService(BaseHospital):
 
     def dar_baja_doctor(self, doctor_id):
         hoy=self.hoy().isoformat()
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                self._doctor_existe(con,doctor_id)
-                rows=con.execute('''SELECT c.id,c.paciente_id,c.fecha FROM citas c
-                    WHERE c.doctor_id=? AND c.estado='programada' AND c.fecha>=?''',
-                    (doctor_id,hoy)).fetchall()
-                con.execute("UPDATE citas SET estado='pendiente_reagendar',cancelacion_motivo='Baja del médico' "
-                            "WHERE doctor_id=? AND estado='programada' AND fecha>=?",(doctor_id,hoy))
-                for r in rows:
-                    self._avisar(con,r['paciente_id'],r['id'],'baja_medico',
-                                f'Cita #{r["id"]} pendiente de reagendar: el médico dejó de prestar servicio.')
-                con.execute('UPDATE doctores SET activo=0 WHERE id=?',(doctor_id,))
-                # Guardar las cuentas activas suspendidas por esta baja, para restaurar solo esas cuentas.
-                if sqlserver.activado():
-                    for user in con.execute('SELECT id FROM usuarios WHERE doctor_id=? AND activo=1',
-                                            (doctor_id,)).fetchall():
-                        uid=user['id']
-                        con.execute('''IF NOT EXISTS (SELECT 1 FROM suspensiones_doctor
-                            WHERE doctor_id=? AND usuario_id=?)
-                            INSERT INTO suspensiones_doctor(doctor_id,usuario_id) VALUES (?,?)''',
-                            (doctor_id,uid,doctor_id,uid))
-                else:
-                    con.execute('''INSERT OR IGNORE INTO suspensiones_doctor(doctor_id,usuario_id)
-                        SELECT ?,id FROM usuarios WHERE doctor_id=? AND activo=1''',(doctor_id,doctor_id))
-                con.execute('UPDATE usuarios SET activo=0 WHERE doctor_id=?',(doctor_id,))
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            self._doctor_existe(con,doctor_id)
+            rows=con.execute('''SELECT c.id,c.paciente_id,c.fecha FROM citas c
+                WHERE c.doctor_id=? AND c.estado='programada' AND c.fecha>=?''',
+                (doctor_id,hoy)).fetchall()
+            con.execute("UPDATE citas SET estado='pendiente_reagendar',cancelacion_motivo=N'Baja del médico' "
+                        "WHERE doctor_id=? AND estado='programada' AND fecha>=?",(doctor_id,hoy))
+            for r in rows:
+                self._avisar(con,r['paciente_id'],r['id'],'baja_medico',
+                            f'Cita #{r["id"]} pendiente de reagendar: el médico dejó de prestar servicio.')
+            con.execute('UPDATE doctores SET activo=0 WHERE id=?',(doctor_id,))
+            # Guardar las cuentas activas suspendidas por esta baja, para restaurar solo esas cuentas.
+            con.execute('''INSERT INTO suspensiones_doctor(doctor_id,usuario_id)
+                SELECT ?,u.id FROM usuarios u WHERE u.doctor_id=? AND u.activo=1
+                AND NOT EXISTS (SELECT 1 FROM suspensiones_doctor s
+                                WHERE s.doctor_id=? AND s.usuario_id=u.id)''',
+                (doctor_id,doctor_id,doctor_id))
+            con.execute('UPDATE usuarios SET activo=0 WHERE doctor_id=?',(doctor_id,))
         return {'ok':True,'doctor_id':doctor_id,'pendientes_reagendar':[r['id'] for r in rows],
                 'citas_conservadas':True}
 
     def reactivar_doctor(self, doctor_id):
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                row=con.execute('SELECT activo FROM doctores WHERE id=?',(doctor_id,)).fetchone()
-                if row is None: raise ReglaNegocioError('Doctor no encontrado')
-                if row['activo']: raise ReglaNegocioError('El médico ya está activo')
-                con.execute('UPDATE doctores SET activo=1 WHERE id=?',(doctor_id,))
-                con.execute('''UPDATE usuarios SET activo=1 WHERE id IN
-                    (SELECT usuario_id FROM suspensiones_doctor WHERE doctor_id=?)''',(doctor_id,))
-                con.execute('DELETE FROM suspensiones_doctor WHERE doctor_id=?',(doctor_id,))
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            row=con.execute('SELECT activo FROM doctores WHERE id=?',(doctor_id,)).fetchone()
+            if row is None: raise ReglaNegocioError('Doctor no encontrado')
+            if row['activo']: raise ReglaNegocioError('El médico ya está activo')
+            con.execute('UPDATE doctores SET activo=1 WHERE id=?',(doctor_id,))
+            con.execute('''UPDATE usuarios SET activo=1 WHERE id IN
+                (SELECT usuario_id FROM suspensiones_doctor WHERE doctor_id=?)''',(doctor_id,))
+            con.execute('DELETE FROM suspensiones_doctor WHERE doctor_id=?',(doctor_id,))
         return {'ok':True,'doctor_id':doctor_id,'activo':True}
 
     def levantar_ausencia(self, ausencia_id):
         ausencia_id=self._entero(ausencia_id,'ID de ausencia')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                row=con.execute('SELECT doctor_id,fecha FROM ausencias WHERE id=?',(ausencia_id,)).fetchone()
-                if row is None: raise ReglaNegocioError('Ausencia no encontrada')
-                self._doctor_existe(con,row['doctor_id'])
-                con.execute('DELETE FROM ausencias WHERE id=?',(ausencia_id,))
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            row=con.execute('SELECT doctor_id,fecha FROM ausencias WHERE id=?',(ausencia_id,)).fetchone()
+            if row is None: raise ReglaNegocioError('Ausencia no encontrada')
+            self._doctor_existe(con,row['doctor_id'])
+            con.execute('DELETE FROM ausencias WHERE id=?',(ausencia_id,))
         return {'ok':True,'doctor_id':row['doctor_id'],'fecha':row['fecha'],
                 'mensaje':'Médico disponible de nuevo; las citas canceladas no se restauraron'}
 
@@ -271,7 +155,7 @@ class HospitalService(BaseHospital):
 
     @staticmethod
     def clave_paciente(paciente_id):
-        # Identificador estable y único basado en la clave primaria SQLite. No es una contraseña.
+        # Identificador estable y único basado en la clave primaria (IDENTITY). No es una contraseña.
         return f'PAC-{int(paciente_id):06d}'
 
     @classmethod
@@ -291,8 +175,8 @@ class HospitalService(BaseHospital):
     def registrar_paciente(self, nombre, telefono='', correo=''):
         nombre, telefono, correo = self._datos_paciente(nombre, telefono, correo)
         with self._conexion() as con:
-            row_id = con.execute('INSERT INTO pacientes(nombre,telefono,correo) VALUES (?,?,?)',
-                                 (nombre, telefono, correo)).lastrowid
+            row_id = con.insertar('INSERT INTO pacientes(nombre,telefono,correo) OUTPUT INSERTED.id VALUES (?,?,?)',
+                                  (nombre, telefono, correo))
         return {'ok':True,'paciente':{'id':row_id,'clave':self.clave_paciente(row_id),
                 'nombre':nombre,'telefono':telefono,'correo':correo}}
 
@@ -378,40 +262,35 @@ class HospitalService(BaseHospital):
             nombre, telefono, correo = self._datos_paciente(paciente_nombre,paciente_telefono,paciente_correo)
         else:
             paciente_id=self._entero(paciente_id,'Paciente')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                self._doctor_existe(con, doctor_id)
-                especialidades=self._especialidades_doctor(con,doctor_id)
-                if especialidad:
-                    especialidad=normalizar(especialidad) or str(especialidad).strip()
-                else:
-                    # Selección principal por defecto, compatible con clientes anteriores.
-                    especialidad=con.execute('SELECT especialidad FROM doctores WHERE id=?',(doctor_id,)).fetchone()['especialidad']
-                    especialidad=normalizar(especialidad) or especialidad
-                if especialidad not in especialidades:
-                    raise ReglaNegocioError('El médico no atiende esa especialidad')
-                self._comprobar_asistencia(con,doctor_id,fecha)
-                if self._conflicto(self._ocupadas(con,doctor_id,fecha),inicio,duracion):
-                    raise ReglaNegocioError('Ese horario ya está ocupado')
-                if paciente_id is None:
-                    paciente_id=con.execute('INSERT INTO pacientes(nombre,telefono,correo) VALUES (?,?,?)',
-                                            (nombre,telefono,correo)).lastrowid
-                else:
-                    patient=con.execute('SELECT nombre,telefono,correo FROM pacientes WHERE id=?',
-                                        (paciente_id,)).fetchone()
-                    if patient is None: raise ReglaNegocioError('Paciente no encontrado')
-                    nombre,telefono,correo=patient['nombre'],patient['telefono'],patient['correo']
-                self._comprobar_paciente_libre(con,paciente_id,fecha,inicio,duracion)
-                medico=con.execute('SELECT nombre FROM doctores WHERE id=?',(doctor_id,)).fetchone()['nombre']
-                cita_id=con.execute('INSERT INTO citas(doctor_id,paciente_id,fecha,inicio,duracion,especialidad) VALUES (?,?,?,?,?,?)',
-                                    (doctor_id,paciente_id,fecha,inicio,duracion,especialidad)).lastrowid
-                mensaje=self._texto_confirmacion(cita_id,nombre,medico,fecha,inicio,duracion)
-                self._avisar(con,paciente_id,cita_id,'confirmacion',mensaje)
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            self._doctor_existe(con, doctor_id)
+            especialidades=self._especialidades_doctor(con,doctor_id)
+            if especialidad:
+                especialidad=normalizar(especialidad) or str(especialidad).strip()
+            else:
+                # Selección principal por defecto, compatible con clientes anteriores.
+                especialidad=con.execute('SELECT especialidad FROM doctores WHERE id=?',(doctor_id,)).fetchone()['especialidad']
+                especialidad=normalizar(especialidad) or especialidad
+            if especialidad not in especialidades:
+                raise ReglaNegocioError('El médico no atiende esa especialidad')
+            self._comprobar_asistencia(con,doctor_id,fecha)
+            if self._conflicto(self._ocupadas(con,doctor_id,fecha),inicio,duracion):
+                raise ReglaNegocioError('Ese horario ya está ocupado')
+            if paciente_id is None:
+                paciente_id=con.insertar('INSERT INTO pacientes(nombre,telefono,correo) OUTPUT INSERTED.id VALUES (?,?,?)',
+                                         (nombre,telefono,correo))
+            else:
+                patient=con.execute('SELECT nombre,telefono,correo FROM pacientes WHERE id=?',
+                                    (paciente_id,)).fetchone()
+                if patient is None: raise ReglaNegocioError('Paciente no encontrado')
+                nombre,telefono,correo=patient['nombre'],patient['telefono'],patient['correo']
+            self._comprobar_paciente_libre(con,paciente_id,fecha,inicio,duracion)
+            medico=con.execute('SELECT nombre FROM doctores WHERE id=?',(doctor_id,)).fetchone()['nombre']
+            cita_id=con.insertar('INSERT INTO citas(doctor_id,paciente_id,fecha,inicio,duracion,especialidad) '
+                                 'OUTPUT INSERTED.id VALUES (?,?,?,?,?,?)',
+                                 (doctor_id,paciente_id,fecha,inicio,duracion,especialidad))
+            mensaje=self._texto_confirmacion(cita_id,nombre,medico,fecha,inicio,duracion)
+            self._avisar(con,paciente_id,cita_id,'confirmacion',mensaje)
         envio=self._intentar_correo(correo,'Confirmación de cita',mensaje)
         return {'ok':True,'id':cita_id,'paciente_id':paciente_id,
                 'clave_paciente':self.clave_paciente(paciente_id),'estado':'programada',
@@ -436,55 +315,43 @@ class HospitalService(BaseHospital):
         self._no_pasado(fecha, inicio)
         duracion=self._entero(duracion,'Duración')
         self._validar_horario(inicio,duracion)
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                cita=con.execute('SELECT * FROM citas WHERE id=?',(cita_id,)).fetchone()
-                if cita is None:
-                    raise ReglaNegocioError('Cita no encontrada')
-                if cita['estado'] not in ('programada','pendiente_reagendar'):
-                    raise ReglaNegocioError('La cita ya está cancelada')
-                self._doctor_existe(con,doctor_id)
-                # Impedir enviar un paciente con dermatología a cardiología,
-                # incluso si la API se invoca sin pasar por los filtros del navegador.
-                especialidad=normalizar(cita['especialidad']) or cita['especialidad']
-                if especialidad not in self._especialidades_doctor(con,doctor_id):
-                    raise ReglaNegocioError('El médico destino no atiende la especialidad de esta cita')
-                self._comprobar_asistencia(con,doctor_id,fecha)
-                ocupadas=self._ocupadas(con,doctor_id,fecha,excluir_id=cita_id)
-                if self._conflicto(ocupadas,inicio,duracion):
-                    raise ReglaNegocioError('El nuevo horario ya está ocupado')
-                self._comprobar_paciente_libre(con,cita['paciente_id'],fecha,inicio,duracion,excluir_id=cita_id)
-                con.execute("""UPDATE citas SET doctor_id=?,fecha=?,inicio=?,duracion=?,
-                            estado='programada',cancelacion_motivo='' WHERE id=?""",
-                            (doctor_id,fecha,inicio,duracion,cita_id))
-                patient=con.execute('SELECT nombre,correo FROM pacientes WHERE id=?',
-                                    (cita['paciente_id'],)).fetchone()
-                medico=con.execute('SELECT nombre FROM doctores WHERE id=?',(doctor_id,)).fetchone()['nombre']
-                mensaje=self._texto_confirmacion(cita_id,patient['nombre'],medico,fecha,inicio,duracion,'reprogramada')
-                self._avisar(con,cita['paciente_id'],cita_id,'reprogramacion',mensaje)
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            cita=con.execute('SELECT * FROM citas WHERE id=?',(cita_id,)).fetchone()
+            if cita is None:
+                raise ReglaNegocioError('Cita no encontrada')
+            if cita['estado'] not in ('programada','pendiente_reagendar'):
+                raise ReglaNegocioError('La cita ya está cancelada')
+            self._doctor_existe(con,doctor_id)
+            # Impedir enviar un paciente con dermatología a cardiología,
+            # incluso si la API se invoca sin pasar por los filtros del navegador.
+            especialidad=normalizar(cita['especialidad']) or cita['especialidad']
+            if especialidad not in self._especialidades_doctor(con,doctor_id):
+                raise ReglaNegocioError('El médico destino no atiende la especialidad de esta cita')
+            self._comprobar_asistencia(con,doctor_id,fecha)
+            ocupadas=self._ocupadas(con,doctor_id,fecha,excluir_id=cita_id)
+            if self._conflicto(ocupadas,inicio,duracion):
+                raise ReglaNegocioError('El nuevo horario ya está ocupado')
+            self._comprobar_paciente_libre(con,cita['paciente_id'],fecha,inicio,duracion,excluir_id=cita_id)
+            con.execute("""UPDATE citas SET doctor_id=?,fecha=?,inicio=?,duracion=?,
+                        estado='programada',cancelacion_motivo='' WHERE id=?""",
+                        (doctor_id,fecha,inicio,duracion,cita_id))
+            patient=con.execute('SELECT nombre,correo FROM pacientes WHERE id=?',
+                                (cita['paciente_id'],)).fetchone()
+            medico=con.execute('SELECT nombre FROM doctores WHERE id=?',(doctor_id,)).fetchone()['nombre']
+            mensaje=self._texto_confirmacion(cita_id,patient['nombre'],medico,fecha,inicio,duracion,'reprogramada')
+            self._avisar(con,cita['paciente_id'],cita_id,'reprogramacion',mensaje)
         estado=self._intentar_correo(patient['correo'],'Cita reprogramada',mensaje)
         return {'ok':True,'id':cita_id,'estado':'programada','confirmacion':mensaje,'correo':estado}
 
     def cancelar(self, cita_id, motivo='Cancelada por recepción'):
         cita_id=self._entero(cita_id,'ID de cita')
         motivo=str(motivo or '').strip()[:250]
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                cita=self._obtener_cita(con,cita_id)
-                con.execute("UPDATE citas SET estado='cancelada',cancelacion_motivo=? WHERE id=?",(motivo,cita_id))
-                mensaje=f'Cita #{cita_id} cancelada. {motivo}'
-                self._avisar(con,cita['paciente_id'],cita_id,'cancelacion',mensaje)
-                patient=con.execute('SELECT correo FROM pacientes WHERE id=?',(cita['paciente_id'],)).fetchone()
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            cita=self._obtener_cita(con,cita_id)
+            con.execute("UPDATE citas SET estado='cancelada',cancelacion_motivo=? WHERE id=?",(motivo,cita_id))
+            mensaje=f'Cita #{cita_id} cancelada. {motivo}'
+            self._avisar(con,cita['paciente_id'],cita_id,'cancelacion',mensaje)
+            patient=con.execute('SELECT correo FROM pacientes WHERE id=?',(cita['paciente_id'],)).fetchone()
         self._intentar_correo(patient['correo'],'Cita cancelada',mensaje)
         return {'ok':True,'id':cita_id,'estado':'cancelada','confirmacion':mensaje}
 
@@ -494,26 +361,20 @@ class HospitalService(BaseHospital):
         motivo=str(motivo or '').strip()
         if not 5 <= len(motivo) <= 250:
             raise ReglaNegocioError('Escribe el motivo de ausencia (5 a 250 caracteres)')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
+        with self._conexion() as con, con.transaccion():
+            self._doctor_existe(con,doctor_id)
             try:
-                self._doctor_existe(con,doctor_id)
-                try:
-                    con.execute('INSERT INTO ausencias(doctor_id,fecha,motivo) VALUES (?,?,?)',
-                                (doctor_id,fecha,motivo))
-                except sqlite3.IntegrityError as exc:
-                    raise ReglaNegocioError('La ausencia de ese día ya está registrada') from exc
-                rows=con.execute("SELECT id,paciente_id FROM citas WHERE doctor_id=? AND fecha=? AND estado='programada'",
-                                 (doctor_id,fecha)).fetchall()
-                con.execute("UPDATE citas SET estado='cancelada',cancelacion_motivo='Ausencia del médico' "
-                            "WHERE doctor_id=? AND fecha=? AND estado='programada'",(doctor_id,fecha))
-                for c in rows:
-                    self._avisar(con,c['paciente_id'],c['id'],'ausencia',
-                                f'Cita #{c["id"]} cancelada porque el médico no estará disponible el {fecha}.')
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+                con.execute('INSERT INTO ausencias(doctor_id,fecha,motivo) VALUES (?,?,?)',
+                            (doctor_id,fecha,motivo))
+            except basedatos.ErrorIntegridad as exc:
+                raise ReglaNegocioError('La ausencia de ese día ya está registrada') from exc
+            rows=con.execute("SELECT id,paciente_id FROM citas WHERE doctor_id=? AND fecha=? AND estado='programada'",
+                             (doctor_id,fecha)).fetchall()
+            con.execute("UPDATE citas SET estado='cancelada',cancelacion_motivo=N'Ausencia del médico' "
+                        "WHERE doctor_id=? AND fecha=? AND estado='programada'",(doctor_id,fecha))
+            for c in rows:
+                self._avisar(con,c['paciente_id'],c['id'],'ausencia',
+                            f'Cita #{c["id"]} cancelada porque el médico no estará disponible el {fecha}.')
         return {'ok':True,'doctor_id':doctor_id,'fecha':fecha,'canceladas':[r['id'] for r in rows]}
 
     def listar_ausencias(self, doctor_id=None):

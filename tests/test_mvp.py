@@ -5,14 +5,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from src.mvp import HospitalService, ReglaNegocioError
+from tests.apoyo import base_de_prueba
 
 
 class MVPTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / 'demo.sqlite3'
-        self.service = HospitalService(db_path=self.path)
+        self.path = base_de_prueba()
+        self.service = HospitalService(self.path)
         self.fecha = '2026-11-09'
 
     def test_01_doctores_precargados(self):
@@ -30,7 +31,7 @@ class MVPTests(unittest.TestCase):
     def test_04_agendar_y_persistir(self):
         r = self.service.agendar('MED001', self.fecha, 480, 30, 'Paciente de Prueba', '5512345678')
         self.assertGreater(r['id'], 0)
-        otra = HospitalService(db_path=self.path)
+        otra = HospitalService(self.path)
         agenda = otra.listar_citas()
         self.assertEqual(len(agenda), 1)
         self.assertEqual(agenda[0]['paciente_nombre'], 'Paciente de Prueba')

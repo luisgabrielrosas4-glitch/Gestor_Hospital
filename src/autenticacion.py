@@ -7,14 +7,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-import sqlite3
 import threading
 import time
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from .mvp import ReglaNegocioError
-from . import sqlserver_backend as sqlserver
+from . import basedatos
 
 ROLES = ('administrador', 'doctor', 'paciente', 'recepcion')
 SESION_SEGUNDOS = 60 * 60 * 2
@@ -43,46 +41,27 @@ class Usuario:
 class AutenticacionService:
     """Una cuenta tiene exactamente un perfil y vínculos de agenda cuando aplica."""
 
-    def __init__(self, db_path: str | Path):
-        self.db_path = str(db_path)
+    def __init__(self, cadena_conexion: str | None = None):
+        self.cadena_conexion = basedatos.cadena_conexion(cadena_conexion)
         self._lock = threading.RLock()
         self._sesiones: dict[str, tuple[int, float]] = {}
         self._inicializar()
 
     def _con(self):
-        if sqlserver.activado():
-            return sqlserver.conectar()
-        con = sqlite3.connect(self.db_path, timeout=10)
-        con.row_factory = sqlite3.Row
-        con.execute('PRAGMA foreign_keys = ON')
-        return con
+        return basedatos.conectar(self.cadena_conexion)
 
     @staticmethod
     def _hash(password: str, salt: bytes):
         return hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, ITERACIONES)
 
     def _inicializar(self):
-        with self._con() as con:
-            if not sqlserver.activado():
-                con.execute('''CREATE TABLE IF NOT EXISTS usuarios (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                usuario TEXT NOT NULL UNIQUE,
-                nombre TEXT NOT NULL,
-                rol TEXT NOT NULL CHECK (rol IN
-                    ('administrador','doctor','paciente','recepcion')),
-                salt BLOB NOT NULL, password_hash BLOB NOT NULL,
-                doctor_id TEXT REFERENCES doctores(id),
-                paciente_id INTEGER REFERENCES pacientes(id),
-                activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)))''')
-            # Retirar cuentas de un rol discontinuado, también en bases antiguas.
-            # No se modifican médicos, pacientes ni citas.
-            con.execute("DELETE FROM usuarios WHERE rol='personal_autorizado'")
+        with self._con() as con, con.transaccion():
             existentes = con.execute('SELECT COUNT(*) FROM usuarios').fetchone()[0]
             if not existentes:
                 # Se crea una cuenta de paciente para el laboratorio.
-                patient_id = con.execute(
-                    'INSERT INTO pacientes(nombre,telefono) VALUES (?,?)',
-                    ('Paciente Demo', '5500000000')).lastrowid
+                patient_id = con.insertar(
+                    'INSERT INTO pacientes(nombre,telefono) OUTPUT INSERTED.id VALUES (?,?)',
+                    ('Paciente Demo', '5500000000'))
                 perfiles = [
                     ('admin', 'Administración', 'administrador', None, None),
                     ('doctora', 'Dra. Ana López', 'doctor', 'MED001', None),
@@ -115,7 +94,7 @@ class AutenticacionService:
                     (login, doctor['nombre'], 'doctor', salt, self._hash('Demo2026!', salt), doctor_id))
 
     @staticmethod
-    def _public(row: sqlite3.Row):
+    def _public(row):
         pid = row['paciente_id']
         return Usuario(row['id'], row['usuario'], row['nombre'], row['rol'],
                        row['doctor_id'], pid, f'PAC-{pid:06d}' if pid is not None else None)
@@ -216,17 +195,17 @@ class AutenticacionService:
     def crear_usuario(self, usuario, nombre, rol, password, doctor_id=None, paciente_id=None):
         usuario,nombre,rol,doctor_id,paciente_id=self._datos_cuenta(usuario,nombre,rol,password,doctor_id,paciente_id)
         salt=secrets.token_bytes(16)
-        with self._con() as con:
-            if rol=='paciente' and con.execute('''SELECT 1 FROM usuarios
-                WHERE rol='paciente' AND paciente_id=? AND activo=1''',(paciente_id,)).fetchone():
-                raise ReglaNegocioError('Este paciente ya tiene una cuenta. Utiliza su clave de paciente')
-            try:
-                cursor=con.execute('''INSERT INTO usuarios(usuario,nombre,rol,salt,password_hash,doctor_id,paciente_id)
-                                      VALUES (?,?,?,?,?,?,?)''',
-                                   (usuario,nombre,rol,salt,self._hash(password,salt),doctor_id,paciente_id))
-                return {'ok':True,'id':cursor.lastrowid}
-            except sqlite3.IntegrityError as exc:
-                raise ReglaNegocioError('Usuario repetido o médico/paciente inexistente') from exc
+        try:
+            with self._con() as con, con.transaccion():
+                if rol=='paciente' and con.execute('''SELECT 1 FROM usuarios
+                    WHERE rol='paciente' AND paciente_id=? AND activo=1''',(paciente_id,)).fetchone():
+                    raise ReglaNegocioError('Este paciente ya tiene una cuenta. Utiliza su clave de paciente')
+                user_id=con.insertar('''INSERT INTO usuarios(usuario,nombre,rol,salt,password_hash,doctor_id,paciente_id)
+                                        OUTPUT INSERTED.id VALUES (?,?,?,?,?,?,?)''',
+                                     (usuario,nombre,rol,salt,self._hash(password,salt),doctor_id,paciente_id))
+        except basedatos.ErrorIntegridad as exc:
+            raise ReglaNegocioError('Usuario repetido o médico/paciente inexistente') from exc
+        return {'ok':True,'id':user_id}
 
     def actualizar_usuario(self, user_id, usuario, nombre, rol, password=None, doctor_id=None, paciente_id=None):
         try: user_id=int(user_id)
@@ -234,25 +213,25 @@ class AutenticacionService:
         usuario,nombre,rol,doctor_id,paciente_id=self._datos_cuenta(usuario,nombre,rol,password,doctor_id,paciente_id,False)
         if password is not None and password != '' and (not isinstance(password,str) or not 8<=len(password)<=128):
             raise ReglaNegocioError('La contraseña debe tener entre 8 y 128 caracteres')
-        with self._con() as con:
-            previous=con.execute('SELECT rol FROM usuarios WHERE id=?',(user_id,)).fetchone()
-            if previous is None: raise ReglaNegocioError('Usuario no encontrado')
-            if rol=='paciente' and con.execute('''SELECT 1 FROM usuarios
-                WHERE rol='paciente' AND paciente_id=? AND activo=1 AND id<>?''',
-                (paciente_id,user_id)).fetchone():
-                raise ReglaNegocioError('Este paciente ya tiene otra cuenta asociada')
-            if previous['rol']=='administrador' and rol!='administrador':
-                n=con.execute("SELECT COUNT(*) FROM usuarios WHERE rol='administrador' AND activo=1").fetchone()[0]
-                if n<=1: raise ReglaNegocioError('Debe quedar al menos un administrador')
-            try:
+        try:
+            with self._con() as con, con.transaccion():
+                previous=con.execute('SELECT rol FROM usuarios WHERE id=?',(user_id,)).fetchone()
+                if previous is None: raise ReglaNegocioError('Usuario no encontrado')
+                if rol=='paciente' and con.execute('''SELECT 1 FROM usuarios
+                    WHERE rol='paciente' AND paciente_id=? AND activo=1 AND id<>?''',
+                    (paciente_id,user_id)).fetchone():
+                    raise ReglaNegocioError('Este paciente ya tiene otra cuenta asociada')
+                if previous['rol']=='administrador' and rol!='administrador':
+                    n=con.execute("SELECT COUNT(*) FROM usuarios WHERE rol='administrador' AND activo=1").fetchone()[0]
+                    if n<=1: raise ReglaNegocioError('Debe quedar al menos un administrador')
                 con.execute('UPDATE usuarios SET usuario=?,nombre=?,rol=?,doctor_id=?,paciente_id=? WHERE id=?',
                             (usuario,nombre,rol,doctor_id,paciente_id,user_id))
                 if password:
                     salt=secrets.token_bytes(16)
                     con.execute('UPDATE usuarios SET salt=?,password_hash=? WHERE id=?',
                                 (salt,self._hash(password,salt),user_id))
-            except sqlite3.IntegrityError as exc:
-                raise ReglaNegocioError('Usuario repetido o médico/paciente inexistente') from exc
+        except basedatos.ErrorIntegridad as exc:
+            raise ReglaNegocioError('Usuario repetido o médico/paciente inexistente') from exc
         with self._lock:
             self._sesiones={t:value for t,value in self._sesiones.items() if value[0]!=user_id}
         return {'ok':True,'id':user_id}
@@ -262,7 +241,7 @@ class AutenticacionService:
         except (ValueError,TypeError) as exc: raise ReglaNegocioError('ID de usuario inválido') from exc
         if solicitante_id==user_id:
             raise ReglaNegocioError('No puedes eliminar tu propia cuenta')
-        with self._con() as con:
+        with self._con() as con, con.transaccion():
             row=con.execute('SELECT rol FROM usuarios WHERE id=?',(user_id,)).fetchone()
             if row is None: raise ReglaNegocioError('Usuario no encontrado')
             if row['rol']=='administrador':

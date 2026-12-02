@@ -13,14 +13,15 @@ from src.autenticacion import AutenticacionService, SinSesion
 from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
 import src.servidor as api
+from tests.apoyo import base_de_prueba
 
 DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
 
 class PruebasMaestra(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.svc=HospitalService(Path(self.tmp.name)/'hospital.sqlite3',DATA)
-        self.auth=AutenticacionService(self.svc.db_path)
+        self.svc=HospitalService(base_de_prueba(),DATA)
+        self.auth=AutenticacionService(self.svc.cadena_conexion)
         self.fecha=(self.svc.hoy()+timedelta(days=2)).isoformat()
         self.anterior=(self.svc.hoy()-timedelta(days=1)).isoformat()
         self.oldsvc,self.oldauth=api.SERVICE,api.AUTH
@@ -92,7 +93,7 @@ class PruebasMaestra(unittest.TestCase):
         a=self.svc.agendar('MED001',self.fecha,540,30,'Laura')
         old_date=(self.svc.hoy()-timedelta(days=60)).isoformat()
         with self.svc._conexion() as con:
-            pid=con.execute("INSERT INTO pacientes(nombre,telefono,correo) VALUES ('Antiguo','', '')").lastrowid
+            pid=con.insertar("INSERT INTO pacientes(nombre,telefono,correo) OUTPUT INSERTED.id VALUES (N'Antiguo',N'',N'')")
             con.execute('INSERT INTO citas(doctor_id,paciente_id,fecha,inicio,duracion,estado) VALUES (?,?,?,?,?,?)',
                         ('MED001',pid,old_date,480,30,'programada'))
         status,impact=self.call('/api/mvp/doctores/MED001/impacto','admin')

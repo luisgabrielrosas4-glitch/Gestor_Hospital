@@ -1,11 +1,16 @@
 GESTOR DE CITAS MÉDICAS
 
-1. Ejecutar python app.py (o doble clic en INICIAR.bat en Windows).
-2. Abrir la dirección local que muestra el programa.
-3. Usuarios: admin / doctora / paciente / recepcion.
-4. Contraseña inicial: Demo2026!
-5. Pruebas: python -m unittest discover -s tests -v
-6. Ver instrucciones en docs/guion_laboratorio.md.
+1. Configurar SQL Server según sqlserver/INSTRUCCIONES.md
+   (crear la base GestorHospital y el archivo sqlserver/conexion.txt).
+2. Instalar el controlador: python -m pip install -r requirements.txt
+3. Ejecutar python app.py (o doble clic en INICIAR.bat en Windows).
+4. Abrir la dirección local que muestra el programa.
+5. Usuarios: admin / doctora / paciente / recepcion.
+6. Contraseña inicial: Demo2026!
+7. Pruebas: python -m unittest discover -s tests -v
+   (necesitan la base GestorHospital_Pruebas; ver sqlserver/INSTRUCCIONES.md).
+8. Ver instrucciones en docs/guion_laboratorio.md.
 
-Para comenzar sin registros, cerrar el servidor y borrar data/hospital.sqlite3.
+Para comenzar sin registros, cerrar el servidor, borrar las tablas de la base
+GestorHospital en SSMS (o crear una base nueva) e iniciar otra vez.
 No ingresar datos de pacientes reales.

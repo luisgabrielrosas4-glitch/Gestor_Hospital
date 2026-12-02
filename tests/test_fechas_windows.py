@@ -8,6 +8,7 @@ from unittest.mock import patch
 from src.autenticacion import AutenticacionService
 from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
+from tests.apoyo import base_de_prueba
 
 DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
 TZ = timezone(timedelta(hours=-6))
@@ -17,8 +18,8 @@ class FechasWindowsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.svc = HospitalService(Path(self.temp.name) / 'hospital.sqlite3', DATA)
-        AutenticacionService(self.svc.db_path)
+        self.svc = HospitalService(base_de_prueba(), DATA)
+        AutenticacionService(self.svc.cadena_conexion)
         self.hoy = '2026-11-12'
         self.manana = '2026-11-13'
         self.ayer = '2026-11-11'

@@ -1,6 +1,5 @@
 """Cobertura de las agendas médicas, bajas y directorio para recepción."""
 import json
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -11,9 +10,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from src.autenticacion import AutenticacionService, SinSesion
-from src.mvp import HospitalService as HospitalInicial, ReglaNegocioError
+from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
 import src.servidor as api
+from tests.apoyo import base_de_prueba
 
 DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
 
@@ -22,15 +22,16 @@ class BajaYDirectorioTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / 'hospital.db'
+        self.path = base_de_prueba()
         self.svc = HospitalService(self.path, DATA)
         self.auth = AutenticacionService(self.path)
         self.fecha = (self.svc.hoy() + timedelta(days=3)).isoformat()
         # Estas pruebas ejercitan baja/ocupación; el destino comparte también
         # la especialidad de la cita. La incompatibilidad se prueba por separado.
         with self.svc._conexion() as con:
-            con.execute('INSERT OR IGNORE INTO doctor_especialidades(doctor_id,especialidad) VALUES (?,?)',
-                        ('MED002','Medicina general'))
+            con.execute('''INSERT INTO doctor_especialidades(doctor_id,especialidad) SELECT ?,?
+                WHERE NOT EXISTS (SELECT 1 FROM doctor_especialidades WHERE doctor_id=? AND especialidad=?)''',
+                ('MED002','Medicina general','MED002','Medicina general'))
 
     def test_baja_deja_pendientes_y_conserva_folio_y_paciente(self):
         cita = self.svc.agendar('MED001', self.fecha, 540, 30, paciente_id=1)
@@ -108,39 +109,6 @@ class BajaYDirectorioTests(unittest.TestCase):
         self.assertEqual(req('/api/mvp/pacientes', 'paciente')[0], 403)
         self.assertEqual(req('/api/mvp/doctores/admin', 'recepcion')[0], 403)
         self.assertEqual(req('/api/mvp/doctores/directorio', 'paciente')[0], 403)
-
-    def test_migracion_desde_db_antigua_conserva_fks_y_citas(self):
-        # Emulate a database created before the third status was introduced.
-        with sqlite3.connect(self.path) as con:
-            con.execute('PRAGMA foreign_keys=OFF')
-            con.execute('''CREATE TABLE citas_old (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                paciente_id INTEGER NOT NULL REFERENCES pacientes(id),
-                fecha TEXT NOT NULL,inicio INTEGER NOT NULL,duracion INTEGER NOT NULL,
-                estado TEXT NOT NULL DEFAULT 'programada'
-                     CHECK (estado IN ('programada','cancelada')),
-                cancelacion_motivo TEXT NOT NULL DEFAULT '')''')
-            con.execute('INSERT INTO citas_old(id,doctor_id,paciente_id,fecha,inicio,duracion,estado,cancelacion_motivo) SELECT id,doctor_id,paciente_id,fecha,inicio,duracion,estado,cancelacion_motivo FROM citas')
-            con.execute('DROP TABLE citas')
-            con.execute('ALTER TABLE citas_old RENAME TO citas')
-            con.execute('CREATE INDEX idx_citas_agenda ON citas(doctor_id,fecha,estado,inicio)')
-            con.commit()
-        old = HospitalInicial(self.path, DATA)
-        cita = old.agendar('MED001', self.fecha, 540, 30, paciente_id=1)
-        with sqlite3.connect(self.path) as con:
-            con.execute("UPDATE citas SET estado='cancelada',cancelacion_motivo='Baja del médico' WHERE id=?", (cita['id'],))
-            con.execute("INSERT INTO notificaciones(paciente_id,cita_id,tipo,mensaje) VALUES (?,?,?,?)",
-                        (1,cita['id'],'baja_medico','Aviso antiguo'))
-        new = HospitalService(self.path, DATA)
-        self.assertEqual(new.confirmacion(cita['id'])['estado'],'pendiente_reagendar')
-        self.assertEqual(new.confirmacion(cita['id'])['paciente_id'],1)
-        self.assertTrue(new.notificaciones(1))
-        with new._conexion() as con:
-            self.assertFalse(con.execute('PRAGMA foreign_key_check').fetchall())
-        # Initialization is idempotent, including schema upgrades.
-        new2 = HospitalService(self.path, DATA)
-        self.assertEqual(new2.confirmacion(cita['id'])['estado'],'pendiente_reagendar')
 
 
 if __name__ == '__main__':

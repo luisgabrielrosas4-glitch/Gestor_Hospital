@@ -2,13 +2,14 @@
 import os
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
-from src import sqlserver_backend
+from src import basedatos
+from tests.apoyo import base_de_prueba
 
 DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
 
@@ -17,7 +18,7 @@ class EspecialidadesTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.svc=HospitalService(Path(self.tmp.name)/'hospital.db',DATA)
+        self.svc=HospitalService(base_de_prueba(),DATA)
         self.fecha=(self.svc.hoy()+timedelta(days=5)).isoformat()
 
     def test_catalogo_cerrado_sin_fisioterapia(self):
@@ -55,28 +56,39 @@ class EspecialidadesTests(unittest.TestCase):
         with self.assertRaisesRegex(ReglaNegocioError,'repitas'):
             self.svc.registrar_doctor('MED900','Doctora Alta',especialidades=['Cardiologia','Cardiología'])
 
-    def test_migracion_sqlite_conserva_especialidad_cita(self):
+    def test_reinicio_conserva_especialidad_cita(self):
         cita=self.svc.agendar('MED001',self.fecha,540,30,'Paciente')
-        nuevo=HospitalService(self.svc.db_path,DATA)
+        nuevo=HospitalService(self.svc.cadena_conexion,DATA)
         self.assertEqual(nuevo.confirmacion(cita['id'])['estado'],'programada')
         with nuevo._conexion() as con:
             spec=con.execute('SELECT especialidad FROM citas WHERE id=?',(cita['id'],)).fetchone()['especialidad']
             self.assertEqual(spec,'Medicina general')
 
-    def test_sqlserver_no_se_reconvierte_silenciosamente_a_sqlite(self):
-        with patch.dict(os.environ, {'HOSPITAL_DB_BACKEND':'sqlserver'},clear=True):
-            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
-                sqlserver_backend.cadena_conexion()
-            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
-                HospitalService(Path(self.tmp.name)/'hospital.db',DATA)
-
-
-if __name__=='__main__': unittest.main()
 
 class AdaptadorSqlServerSinInstanciaTests(unittest.TestCase):
+    def test_sin_conexion_configurada_falla_con_mensaje_claro(self):
+        with patch.dict(os.environ,{},clear=True), \
+             patch.object(basedatos,'ARCHIVO_CONEXION',Path('no_existe')/'conexion.txt'):
+            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
+                basedatos.cadena_conexion()
+            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
+                HospitalService(None,DATA)
+
+    def test_sqlite_ya_no_es_una_opcion(self):
+        with patch.dict(os.environ,{'HOSPITAL_DB_BACKEND':'sqlite',
+                                    'HOSPITAL_SQLSERVER_CONNECTION_STRING':'DRIVER=x'},clear=True):
+            with self.assertRaisesRegex(RuntimeError,'solo funciona con SQL Server'):
+                basedatos.cadena_conexion()
+
+    def test_conexion_desde_archivo_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archivo=Path(tmp)/'conexion.txt'
+            archivo.write_text('# comentario\n\nDRIVER={ODBC Driver 18 for SQL Server};SERVER=x\n',encoding='utf-8')
+            with patch.dict(os.environ,{},clear=True), patch.object(basedatos,'ARCHIVO_CONEXION',archivo):
+                self.assertEqual(basedatos.cadena_conexion(),'DRIVER={ODBC Driver 18 for SQL Server};SERVER=x')
+
     def test_fila_es_compatible_con_diccionario_y_posicion(self):
-        from src.sqlserver_backend import Fila
-        value=Fila(id=7,nombre='Paciente')
+        value=basedatos.Fila(id=7,nombre='Paciente')
         self.assertEqual(value[0],7)
         self.assertEqual(value['nombre'],'Paciente')
         self.assertEqual(dict(value)['id'],7)
@@ -86,24 +98,29 @@ class AdaptadorSqlServerSinInstanciaTests(unittest.TestCase):
         for name in ('doctores','pacientes','citas','usuarios','notificaciones',
                      'ausencias','suspensiones_doctor','especialidades_hospital','doctor_especialidades'):
             self.assertIn('dbo.'+name,schema)
+        self.assertGreaterEqual(len(basedatos.lotes_esquema()),9)
 
-    def test_insercion_odbc_devuelve_identity_sin_consulta_adicional(self):
-        from src.sqlserver_backend import Conexion
+    def test_insercion_devuelve_identity_y_convierte_tipos(self):
         class Cursor:
             rowcount=1
-            description=[('id',None,None,None,None,None,None)]
-            sql=''
+            description=[('id',)+(None,)*6,('fecha',)+(None,)*6,('creado_en',)+(None,)*6]
             def execute(self,sql,*args):
-                self.sql=sql
-                self.args=args
+                self.sql,self.args=sql,args
                 return self
-            def fetchone(self): return (99,)
+            def fetchall(self): return [(99,date(2026,12,5),datetime(2026,12,1,9,30,5))]
+            def close(self): self.cerrado=True
         class Raw:
-            def __init__(self): self.cursor_instance=Cursor()
-            def cursor(self): return self.cursor_instance
+            def __init__(self): self.c=Cursor()
+            def cursor(self): return self.c
         raw=Raw()
-        con=Conexion(raw)
-        inserted=con.execute('INSERT INTO pacientes(nombre,telefono) VALUES (?,?)',('A','123'))
-        self.assertEqual(inserted.lastrowid,99)
-        self.assertIn('OUTPUT INSERTED.id',raw.cursor_instance.sql)
-        self.assertEqual(raw.cursor_instance.args,('A','123'))
+        con=basedatos.Conexion(raw)
+        nuevo=con.insertar('INSERT INTO pacientes(nombre,telefono) OUTPUT INSERTED.id VALUES (?,?)',('A','123'))
+        self.assertEqual(nuevo,99)
+        self.assertEqual(raw.c.args,('A','123'))
+        self.assertTrue(raw.c.cerrado)
+        fila=con.execute('SELECT id,fecha,creado_en FROM x').fetchone()
+        self.assertEqual(fila['fecha'],'2026-12-05')
+        self.assertEqual(fila['creado_en'],'2026-12-01 09:30:05')
+
+
+if __name__=='__main__': unittest.main()
