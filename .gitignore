@@ -5,3 +5,7 @@ __pycache__/
 *.sqlite3-shm
 *.sqlite3-wal
 .pytest_cache/
+
+# Conexiones locales a SQL Server (pueden contener usuario y contraseña)
+sqlserver/conexion.txt
+sqlserver/conexion_pruebas.txt

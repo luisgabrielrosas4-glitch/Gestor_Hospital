@@ -30,7 +30,7 @@ def servicio():
 def autenticacion():
     global AUTH
     if AUTH is None:
-        AUTH = AutenticacionService(servicio().db_path)
+        AUTH = AutenticacionService(servicio().cadena_conexion)
     return AUTH
 
 
@@ -284,10 +284,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(host='127.0.0.1',port=8000):
-    from . import sqlserver_backend as sqlserver
-    if sqlserver.activado():
-        # Fallar al inicio si falta la conexión externa. Nunca cambiar a SQLite.
-        servicio(); autenticacion()
+    # Conectar a SQL Server antes de abrir el puerto: si falta la configuración
+    # o el servidor no responde, el error aparece de inmediato.
+    servicio(); autenticacion()
     server=ThreadingHTTPServer((host,port),Handler)
     print('MedAgenda - Gestor de citas médicas')
     print(f'Servidor: http://{host}:{port}')

@@ -15,6 +15,7 @@ from src.autenticacion import AutenticacionService, SinSesion
 from src.mvp import ReglaNegocioError
 from src.operaciones_extra import HospitalService
 import src.servidor as api
+from tests.apoyo import base_de_prueba
 
 DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
 FUTURE=(date.today()+timedelta(days=15)).isoformat()
@@ -23,7 +24,7 @@ FUTURE2=(date.today()+timedelta(days=16)).isoformat()
 class RequisitosCompletosTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.path=Path(self.tmp.name)/'hospital.sqlite3'
+        self.path=base_de_prueba()
         self.svc=HospitalService(self.path,DATA)
         self.auth=AutenticacionService(self.path)
         self.oldsvc,self.oldauth=api.SERVICE,api.AUTH
@@ -66,8 +67,9 @@ class RequisitosCompletosTests(unittest.TestCase):
     def test_r08_reprogramacion_y_conflicto(self):
         # Prueba de conflicto: habilitar compatibilidad entre las especialidades.
         with self.svc._conexion() as con:
-            con.execute('INSERT OR IGNORE INTO doctor_especialidades(doctor_id,especialidad) VALUES (?,?)',
-                        ('MED002','Medicina general'))
+            con.execute('''INSERT INTO doctor_especialidades(doctor_id,especialidad) SELECT ?,?
+                WHERE NOT EXISTS (SELECT 1 FROM doctor_especialidades WHERE doctor_id=? AND especialidad=?)''',
+                ('MED002','Medicina general','MED002','Medicina general'))
         a=self.svc.agendar('MED001',FUTURE,480,30,'Alma Sánchez')
         b=self.svc.agendar('MED001',FUTURE,540,30,'Bea Solís')
         url=f"/api/mvp/citas/{a['id']}/reprogramar"

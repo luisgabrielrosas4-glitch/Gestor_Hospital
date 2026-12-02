@@ -23,7 +23,7 @@ Para ejecutar las pruebas automatizadas:
 python -m unittest discover -s tests -v
 ```
 
-El archivo `data/hospital.sqlite3` conserva todos los cambios. Si se desea reiniciar, cerrar el servidor y borrar ese archivo.
+La base `GestorHospital` de SQL Server conserva todos los cambios. Si se desea reiniciar, cerrar el servidor y borrar sus tablas (o crear una base nueva); al iniciar se crean otra vez con los datos de demostración. Las pruebas automatizadas usan la base `GestorHospital_Pruebas` (ver `sqlserver/INSTRUCCIONES.md`).
 
 ## Pruebas adicionales de la revisión
 
@@ -41,7 +41,7 @@ Pruebas automatizadas específicas: `python -m unittest tests.test_pruebas_maest
 - **Directorio:** iniciar sesión como recepción o administración. Se muestran nombres, especialidades, estado y cantidades de citas; no se muestran datos personales de pacientes en el directorio.
 - **Tabla de médicos:** abrir **Directorio de médicos** como recepción o administrador. Los médicos dados de baja deben aparecer como inactivos, con el número de citas pendientes de reagendar.
 
-El cambio de estado se migra automáticamente al iniciar el servidor con una base de datos anterior; no hace falta borrar `hospital.sqlite3`. Antes de actualizar, conviene respaldar ese archivo.
+Al iniciar el servidor, las citas futuras canceladas por baja de un médico pasan automáticamente a pendientes de reagendar. Antes de actualizar, conviene respaldar la base en SQL Server.
 
 ## Calendario del paciente
 

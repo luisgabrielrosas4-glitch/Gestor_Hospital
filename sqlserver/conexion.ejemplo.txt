@@ -1,0 +1,9 @@
+# Copia este archivo como sqlserver/conexion.txt y deja una sola línea con tu cadena.
+# conexion.txt está en .gitignore: nunca lo subas a GitHub.
+# Para las pruebas, crea igual sqlserver/conexion_pruebas.txt apuntando a GestorHospital_Pruebas.
+#
+# SQL Server Express en tu propia computadora, con tu usuario de Windows:
+DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost\SQLEXPRESS;DATABASE=GestorHospital;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes;
+#
+# Con usuario de SQL Server (por ejemplo, Docker o un servidor remoto):
+# DRIVER={ODBC Driver 18 for SQL Server};SERVER=tcp:NOMBRE_SERVIDOR,1433;DATABASE=GestorHospital;UID=usuario;PWD=contraseña;Encrypt=yes;TrustServerCertificate=no;

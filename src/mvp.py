@@ -1,8 +1,7 @@
-"""Registro de médicos, pacientes y citas en SQLite."""
+"""Registro de médicos, pacientes y citas en SQL Server."""
 from __future__ import annotations
 
 import json
-import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from .gestor_citas import Cita, Error, HORARIO_LABORAL, buscar_disponibilidad, formatear_hora
 from .especialidades import normalizar, ESPECIALIDADES_HOSPITAL
-from . import sqlserver_backend as sqlserver
+from . import basedatos
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,83 +46,38 @@ class CitaMedica:
 class HospitalService:
     """Operaciones de consulta, registro y cancelación de citas."""
 
-    def __init__(self, db_path: str | Path | None = None, doctores_path: str | Path | None = None):
-        self.db_path = sqlserver.cadena_conexion() if sqlserver.activado() else str(db_path or ROOT / 'data' / 'hospital.sqlite3')
+    def __init__(self, cadena_conexion: str | None = None, doctores_path: str | Path | None = None):
+        self.cadena_conexion = basedatos.cadena_conexion(cadena_conexion)
         self.doctores_path = Path(doctores_path or ROOT / 'data' / 'citas_ficticias.json')
         self._inicializar()
 
     @contextmanager
     def _conexion(self):
-        if sqlserver.activado():
-            con=sqlserver.conectar()
-            try: yield con
-            finally: con.close()
-            return
-        con = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
-        con.row_factory = sqlite3.Row
+        con = basedatos.conectar(self.cadena_conexion)
         try:
-            con.execute('PRAGMA foreign_keys = ON')
-            con.execute('PRAGMA busy_timeout = 10000')
             yield con
         finally:
             con.close()
 
     def _inicializar(self):
-        if sqlserver.activado():
-            sqlserver.preparar_esquema()
-            datos=json.loads(self.doctores_path.read_text(encoding='utf-8'))
-            with self._conexion() as con:
-                for d in datos['doctores']:
-                    if not con.execute('SELECT 1 FROM doctores WHERE id=?',(d['id'],)).fetchone():
-                        con.execute('INSERT INTO doctores(id,nombre,especialidad) VALUES (?,?,?)',
-                                    (d['id'],d['nombre'],d['especialidad']))
-                for e in ESPECIALIDADES_HOSPITAL:
-                    if not con.execute('SELECT 1 FROM especialidades_hospital WHERE nombre=?',(e,)).fetchone():
-                        con.execute('INSERT INTO especialidades_hospital(nombre) VALUES (?)',(e,))
-                for d in con.execute('SELECT id,especialidad FROM doctores').fetchall():
-                    spec=normalizar(d['especialidad']) or d['especialidad']
-                    if not con.execute('SELECT 1 FROM doctor_especialidades WHERE doctor_id=? AND especialidad=?',
-                                       (d['id'],spec)).fetchone():
-                        con.execute('INSERT INTO doctor_especialidades(doctor_id,especialidad) VALUES (?,?)',
-                                    (d['id'],spec))
-            return
-        with self._conexion() as con:
-            con.executescript('''
-                CREATE TABLE IF NOT EXISTS doctores (
-                    id TEXT PRIMARY KEY, nombre TEXT NOT NULL, especialidad TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS pacientes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, telefono TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS citas (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                    paciente_id INTEGER NOT NULL REFERENCES pacientes(id),
-                    fecha TEXT NOT NULL, inicio INTEGER NOT NULL, duracion INTEGER NOT NULL,
-                    especialidad TEXT NOT NULL DEFAULT '',
-                    estado TEXT NOT NULL DEFAULT 'programada'
-                       CHECK (estado IN ('programada', 'cancelada', 'pendiente_reagendar')));
-                CREATE INDEX IF NOT EXISTS idx_citas_agenda ON citas(doctor_id, fecha, estado, inicio);
-            ''')
-            datos = json.loads(self.doctores_path.read_text(encoding='utf-8'))
-            con.executemany('INSERT OR IGNORE INTO doctores(id,nombre,especialidad) VALUES (?,?,?)',
-                [(d['id'], d['nombre'], d['especialidad']) for d in datos['doctores']])
-            con.executescript(''' 
-                CREATE TABLE IF NOT EXISTS especialidades_hospital (
-                    nombre TEXT PRIMARY KEY
-                );
-                CREATE TABLE IF NOT EXISTS doctor_especialidades (
-                    doctor_id TEXT NOT NULL REFERENCES doctores(id),
-                    especialidad TEXT NOT NULL,
-                    PRIMARY KEY(doctor_id, especialidad)
-                );
-            ''')
-            con.executemany('INSERT OR IGNORE INTO especialidades_hospital(nombre) VALUES (?)',
-                            [(e,) for e in ESPECIALIDADES_HOSPITAL])
+        basedatos.preparar_esquema(self.cadena_conexion)
+        datos = json.loads(self.doctores_path.read_text(encoding='utf-8'))
+        with self._conexion() as con, con.transaccion():
+            for d in datos['doctores']:
+                con.execute('''INSERT INTO doctores(id,nombre,especialidad) SELECT ?,?,?
+                    WHERE NOT EXISTS (SELECT 1 FROM doctores WHERE id=?)''',
+                    (d['id'], d['nombre'], d['especialidad'], d['id']))
+            for e in ESPECIALIDADES_HOSPITAL:
+                con.execute('''INSERT INTO especialidades_hospital(nombre) SELECT ?
+                    WHERE NOT EXISTS (SELECT 1 FROM especialidades_hospital WHERE nombre=?)''', (e, e))
             # Compatibilidad con médicos existentes: conserva especialidades históricas,
             # incluso si no están habilitadas para nuevos registros.
-            for doctor_id, especialidad in con.execute('SELECT id,especialidad FROM doctores').fetchall():
-                canonical = normalizar(especialidad) or especialidad
-                con.execute('INSERT OR IGNORE INTO doctor_especialidades(doctor_id,especialidad) VALUES (?,?)',
-                            (doctor_id, canonical))
+            for d in con.execute('SELECT id,especialidad FROM doctores').fetchall():
+                canonical = normalizar(d['especialidad']) or d['especialidad']
+                con.execute('''INSERT INTO doctor_especialidades(doctor_id,especialidad) SELECT ?,?
+                    WHERE NOT EXISTS (SELECT 1 FROM doctor_especialidades
+                                      WHERE doctor_id=? AND especialidad=?)''',
+                    (d['id'], canonical, d['id'], canonical))
 
     @staticmethod
     def _fecha(valor):
@@ -151,7 +105,7 @@ class HospitalService:
 
     def listar_doctores(self):
         with self._conexion() as con:
-            return [asdict(Doctor(**dict(r))) for r in con.execute('SELECT * FROM doctores ORDER BY id')]
+            return [asdict(Doctor(**dict(r))) for r in con.execute('SELECT id,nombre,especialidad FROM doctores ORDER BY id')]
 
     @staticmethod
     def _validar_horario(inicio, duracion):
@@ -257,9 +211,8 @@ class HospitalService:
             raise ReglaNegocioError('ID del médico: 3-12 letras o números')
         if not (3 <= len(nombre) <= 120):
             raise ReglaNegocioError('Nombre del médico: 3-120 caracteres')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
+        try:
+            with self._conexion() as con, con.transaccion():
                 permitidas={r['nombre'] for r in con.execute('SELECT nombre FROM especialidades_hospital')}
                 if not set(selected).issubset(permitidas):
                     raise ReglaNegocioError('El hospital no ofrece todas las especialidades solicitadas')
@@ -267,13 +220,8 @@ class HospitalService:
                             (doctor_id, nombre, selected[0]))
                 con.executemany('INSERT INTO doctor_especialidades(doctor_id,especialidad) VALUES (?,?)',
                                 [(doctor_id, spec) for spec in selected])
-                con.execute('COMMIT')
-            except sqlite3.IntegrityError as exc:
-                con.execute('ROLLBACK')
-                raise ReglaNegocioError('Ya existe un médico con ese ID') from exc
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        except basedatos.ErrorIntegridad as exc:
+            raise ReglaNegocioError('Ya existe un médico con ese ID') from exc
         return {'ok':True,'doctor':dict(id=doctor_id,nombre=nombre,
                                        especialidad=selected[0],especialidades=selected)}
 
@@ -297,36 +245,24 @@ class HospitalService:
             raise ReglaNegocioError('Escribe el nombre del paciente (2-120 caracteres)')
         if len(telefono) > 30:
             raise ReglaNegocioError('El teléfono supera los 30 caracteres')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                self._doctor_existe(con, doctor_id)
-                if self._conflicto(self._ocupadas(con, doctor_id, fecha), inicio, duracion):
-                    raise ReglaNegocioError('Horario ocupado: existe otra cita para ese médico')
-                if paciente_id is None:
-                    paciente_id = con.execute('INSERT INTO pacientes(nombre,telefono) VALUES (?,?)',
-                                              (nombre, telefono)).lastrowid
-                elif con.execute('SELECT 1 FROM pacientes WHERE id=?', (paciente_id,)).fetchone() is None:
-                    raise ReglaNegocioError('Paciente no encontrado')
-                cita_id = con.execute('''INSERT INTO citas(doctor_id,paciente_id,fecha,inicio,duracion)
-                                         VALUES (?,?,?,?,?)''',
-                                      (doctor_id, paciente_id, fecha, inicio, duracion)).lastrowid
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            self._doctor_existe(con, doctor_id)
+            if self._conflicto(self._ocupadas(con, doctor_id, fecha), inicio, duracion):
+                raise ReglaNegocioError('Horario ocupado: existe otra cita para ese médico')
+            if paciente_id is None:
+                paciente_id = con.insertar('INSERT INTO pacientes(nombre,telefono) OUTPUT INSERTED.id VALUES (?,?)',
+                                           (nombre, telefono))
+            elif con.execute('SELECT 1 FROM pacientes WHERE id=?', (paciente_id,)).fetchone() is None:
+                raise ReglaNegocioError('Paciente no encontrado')
+            cita_id = con.insertar('''INSERT INTO citas(doctor_id,paciente_id,fecha,inicio,duracion)
+                                     OUTPUT INSERTED.id VALUES (?,?,?,?,?)''',
+                                   (doctor_id, paciente_id, fecha, inicio, duracion))
         return {'ok': True, 'id': cita_id, 'paciente_id': paciente_id, 'estado': 'programada'}
 
     def cancelar(self, cita_id, motivo="Cancelada por recepción"):
         cita_id = self._entero(cita_id, 'ID de cita')
-        with self._conexion() as con:
-            con.execute('BEGIN IMMEDIATE')
-            try:
-                self._obtener_cita(con, cita_id)
-                con.execute("UPDATE citas SET estado='cancelada' WHERE id=?", (cita_id,))
-                con.execute('COMMIT')
-            except Exception:
-                con.execute('ROLLBACK')
-                raise
+        with self._conexion() as con, con.transaccion():
+            self._obtener_cita(con, cita_id)
+            con.execute("UPDATE citas SET estado='cancelada' WHERE id=?", (cita_id,))
         return {'ok': True, 'id': cita_id, 'estado': 'cancelada'}
 

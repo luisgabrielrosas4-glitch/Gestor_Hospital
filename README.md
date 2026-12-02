@@ -2,15 +2,16 @@
 
 Proyecto de Paradigmas de Programación, ESCOM, grupo 3CV4.
 
-El sistema se ejecuta localmente con Python 3.10 o superior. Usa SQLite para conservar la información, HTML/CSS/JavaScript para la interfaz y Python para calcular la disponibilidad y validar los permisos.
+El sistema se ejecuta localmente con Python 3.10 o superior. Usa Microsoft SQL Server para conservar la información, HTML/CSS/JavaScript para la interfaz y Python para calcular la disponibilidad y validar los permisos.
 
 ## Ejecutar
 
-1. Abrir la carpeta del repositorio en Visual Studio Code.
-2. Ejecutar `python app.py` (en Windows también funciona `INICIAR.bat`).
-3. Abrir la dirección de la terminal, normalmente `http://127.0.0.1:8000`.
+1. Preparar SQL Server 2019+ y el ODBC Driver 18, crear la base `GestorHospital` e indicar la conexión. Los pasos completos están en **[`sqlserver/INSTRUCCIONES.md`](sqlserver/INSTRUCCIONES.md)**.
+2. Instalar el controlador de Python: `python -m pip install -r requirements.txt`.
+3. Abrir la carpeta del repositorio en Visual Studio Code y ejecutar `python app.py` (en Windows también funciona `INICIAR.bat`).
+4. Abrir la dirección de la terminal, normalmente `http://127.0.0.1:8000`.
 
-En el modo SQLite de desarrollo no es necesario instalar Flask ni paquetes adicionales. Para SQL Server sí se necesita `pyodbc` y ODBC 18. **No abrir `frontend/mvp.html` directamente**: las operaciones necesitan el servidor Python.
+Al iniciar, la aplicación crea en SQL Server las tablas que falten y las cuentas de demostración. Si no puede conectarse, muestra el error y no abre el navegador. **No abrir `frontend/mvp.html` directamente**: las operaciones necesitan el servidor Python.
 
 ## Cuentas iniciales
 
@@ -60,12 +61,14 @@ El paciente debe tener un correo registrado. Si SMTP no está configurado, la no
 ## Archivos principales
 
 - `src/gestor_citas.py`: cálculo funcional de disponibilidad.
-- `src/mvp.py`: modelos y operaciones básicas de SQLite.
+- `src/basedatos.py`: conexión a SQL Server, transacciones y lectura de resultados.
+- `src/mvp.py`: modelos y operaciones básicas sobre la base de datos.
 - `src/operaciones_extra.py`: pacientes, confirmaciones y reprogramación; conserva reglas previas de disponibilidad para bases existentes.
 - `src/autenticacion.py`: cuentas, contraseñas, sesiones y permisos.
 - `src/servidor.py`: rutas HTTP.
 - `frontend/mvp.html`, `mvp.css`, `mvp.js`: interfaz principal y calendario del paciente.
 - `tests/`: pruebas automatizadas.
+- `sqlserver/schema.sql`: esquema T-SQL; `sqlserver/migrar_desde_sqlite.py`: migración de datos de versiones anteriores.
 - `docs/`: diagrama, reporte e instrucciones de laboratorio.
 
 ## Pruebas
@@ -74,7 +77,7 @@ El paciente debe tener un correo registrado. Si SMTP no está configurado, la no
 python -m unittest discover -s tests -v
 ```
 
-En modo de desarrollo, sin configurar SQL Server, los datos se guardan en `data/hospital.sqlite3`. Haz un respaldo antes de migrar. **No borres ese archivo** hasta verificar la migración y el funcionamiento contra SQL Server.
+Las pruebas que guardan datos usan una base de SQL Server **solo para pruebas** (por ejemplo `GestorHospital_Pruebas`), indicada en `HOSPITAL_SQLSERVER_TEST_CONNECTION_STRING` o en `sqlserver/conexion_pruebas.txt`. Cada prueba borra y recrea sus tablas, por eso se niegan a usar una base cuyo nombre no contenga `prueba` o `test`. Sin esa configuración se omiten y solo corren las pruebas que no usan la base.
 
 ## Privacidad
 
@@ -90,7 +93,7 @@ El directorio de médicos se consulta desde **Administración** y **Recepción**
 
 Cuando administración da de baja a un médico, las citas futuras pasan a **Pendiente de reagendar**, sin perder el historial. Recepción o administración puede pulsar **Reagendar** en la agenda y elegir otro médico y horario libre. El folio y paciente se conservan. La cuenta del médico dado de baja queda inactiva hasta una eventual reactivación.
 
-La primera ejecución con una base antigua actualiza el esquema de `citas` para admitir el nuevo estado sin borrar datos. Se recomienda respaldar `data/hospital.sqlite3` antes de actualizar.
+Al iniciar, las citas futuras canceladas por la baja de un médico pasan a **Pendiente de reagendar**, sin borrar datos.
 
 ## Pantallas por tipo de cuenta
 
@@ -99,7 +102,7 @@ La primera ejecución con una base antigua actualiza el esquema de `citas` para 
 - **Recepción y administración:** mantienen la búsqueda y la gestión de citas y médicos.
 - **No existe** un quinto perfil: Personal autorizado se retiró del sistema.
 
-Cuentas de médicos de ejemplo: `doctora` (MED001), `doctor_carlos` (MED002), `doctora_sofia` (MED003). Las tres usan `Demo2026!`. Al iniciar el servidor, las dos cuentas nuevas también se incorporan a una base SQLite que ya existiera, sin eliminar datos previos.
+Cuentas de médicos de ejemplo: `doctora` (MED001), `doctor_carlos` (MED002), `doctora_sofia` (MED003). Las tres usan `Demo2026!`. Al iniciar el servidor, las dos cuentas nuevas también se incorporan a una base que ya existiera, sin eliminar datos previos.
 
 ## Identificación de médicos y pacientes (actualización)
 
@@ -110,7 +113,7 @@ Los usuarios médicos anteriores (`doctora`, `doctor_carlos`, `doctora_sofia`)
 se conservan para no perder accesos existentes.
 
 Cada paciente tiene una **clave única** en formato `PAC-000001`, derivada de su
-identificador primario de SQLite. Esa clave se ve en el calendario y en el
+identificador primario en la tabla `pacientes`. Esa clave se ve en el calendario y en el
 catálogo de pacientes. Puede utilizarse para iniciar sesión con su contraseña,
 pero **la clave no sustituye la autenticación**. Las cuentas de pacientes
 quedan vinculadas a un registro concreto, independientemente de que haya otras
@@ -130,7 +133,7 @@ Si se elimina la **última cuenta de un doctor**, también se da de baja su
 registro y sus futuras citas quedan pendientes; se conservan los folios.
 Las instalaciones anteriores se ajustan al iniciar, sin borrar la base de datos.
 
-**Antes de actualizar:** respalda `data/hospital.sqlite3`, cierra el servidor,
+**Antes de actualizar:** respalda la base `GestorHospital` en SQL Server, cierra el servidor,
 actualiza la rama, inicia nuevamente `python app.py` y recarga el navegador
 con Ctrl+F5.
 
@@ -140,8 +143,10 @@ El alta de médicos tiene un **catálogo cerrado de especialidades** ofrecidas p
 
 Cada cita conserva la especialidad que solicitó el paciente, independientemente de que el médico tenga varias. Al reprogramar, el selector muestra únicamente médicos activos con esa especialidad; el servidor vuelve a validarlo para impedir cambios incompatibles. Ejemplo: una consulta de neurocirugía puede trasladarse entre médicos que ofrecen neurocirugía, pero no a uno que solo ofrece dermatología.
 
-## SQL Server externo (migración segura)
+## Base de datos: SQL Server
 
-Se añadió un backend configurable por `HOSPITAL_DB_BACKEND=sqlserver`, un esquema T-SQL, conexión a SQL Server vía ODBC 18 y un migrador que copia y verifica el contenido íntegro de todas las tablas. Lee **`sqlserver/INSTRUCCIONES.md`** antes de activarlo. La instalación de SQL Server, el driver y las credenciales son independientes de GitHub. Es necesaria una instancia SQL Server real para ejecutar y verificar la migración.
+La aplicación usa únicamente Microsoft SQL Server mediante ODBC 18 y `pyodbc`. El esquema está en `sqlserver/schema.sql` y se aplica al iniciar sin borrar tablas ni datos. Las operaciones que validan horarios y escriben citas se ejecutan en transacciones con un bloqueo de aplicación, así que dos peticiones simultáneas no pueden reservar el mismo horario.
 
-**No borres el archivo SQLite hasta que el SQL Server externo esté conectado y se hayan ejecutado las pruebas funcionales contra él.** No se automatiza el borrado de la base original. Si se selecciona SQL Server y no está configurado, el servidor falla con un mensaje claro en lugar de continuar inadvertidamente con SQLite.
+Para conservar los datos de una versión anterior que usaba SQLite, ejecuta `python -m sqlserver.migrar_desde_sqlite` **antes de iniciar la aplicación por primera vez**. El migrador trabaja sobre una copia del archivo, conserva folios, claves de paciente y contraseñas, y compara todo el contenido antes de confirmar. Los detalles están en [`sqlserver/INSTRUCCIONES.md`](sqlserver/INSTRUCCIONES.md).
+
+Nunca subas a GitHub cadenas de conexión con contraseñas: `sqlserver/conexion.txt` y `sqlserver/conexion_pruebas.txt` están en `.gitignore`.

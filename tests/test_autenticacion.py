@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from src.autenticacion import AutenticacionService, AccesoDenegado, SinSesion
 from src.mvp import HospitalService
 import src.servidor as api
+from tests.apoyo import base_de_prueba
 
 DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
 
@@ -21,7 +22,7 @@ DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
 class BaseHospitalTest:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Path(self.temp.name) / 'test.sqlite3'
+        self.db = base_de_prueba()
         self.service = HospitalService(self.db, DATA)
         self.auth = AutenticacionService(self.db)
 
