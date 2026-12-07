@@ -1,14 +1,15 @@
 GESTOR DE CITAS MÉDICAS
 
-1. Configurar SQL Server según sqlserver/INSTRUCCIONES.md
-   (crear la base GestorHospital y el archivo sqlserver/conexion.txt).
-2. Instalar el controlador: python -m pip install -r requirements.txt
-3. Ejecutar python app.py (o doble clic en INICIAR.bat en Windows).
-4. Abrir la dirección local que muestra el programa.
+1. Doble clic en INICIAR.bat (Windows, con Python 3.10 o superior).
+   Instala pyodbc, encuentra SQL Server y crea la base GestorHospital sola.
+2. Si no hay SQL Server, acepta instalarlo cuando INICIAR.bat lo pregunte
+   (o ejecuta INSTALAR_SQLSERVER.bat) y espera a que termine.
+3. Se abre el navegador; si no, abrir la dirección local que muestra el programa.
+4. Otro servidor o usuario de SQL Server: ver sqlserver/INSTRUCCIONES.md.
 5. Usuarios: admin / doctora / paciente / recepcion.
 6. Contraseña inicial: Demo2026!
 7. Pruebas: python -m unittest discover -s tests -v
-   (necesitan la base GestorHospital_Pruebas; ver sqlserver/INSTRUCCIONES.md).
+   (crean y usan la base GestorHospital_Pruebas; ver sqlserver/INSTRUCCIONES.md).
 8. Ver instrucciones en docs/guion_laboratorio.md.
 
 Para comenzar sin registros, cerrar el servidor, borrar las tablas de la base

@@ -3,9 +3,12 @@ import socket
 import sys
 import threading
 import webbrowser
+from src.basedatos import SinSqlServer
 from src.servidor import autenticacion, main, servicio
 
 HOST, PORT = '127.0.0.1', 8000
+# INICIAR.bat ofrece instalar SQL Server cuando el programa termina con este código.
+SIN_SQL_SERVER = 3
 
 
 def puerto_disponible(host, inicio, intentos=20):
@@ -20,11 +23,15 @@ def puerto_disponible(host, inicio, intentos=20):
 
 
 if __name__ == '__main__':
+    print('Conectando con SQL Server...')
     try:
-        # Conectar y preparar el esquema antes de abrir el navegador.
+        # Detectar SQL Server, crear la base y el esquema antes de abrir el navegador.
         servicio(); autenticacion()
+    except SinSqlServer as exc:
+        print('\nNo se puede iniciar:', exc)
+        sys.exit(SIN_SQL_SERVER)
     except Exception as exc:
-        print('No se pudo conectar a SQL Server:', exc)
+        print('\nNo se pudo conectar a SQL Server:', exc)
         print('Revisa sqlserver/INSTRUCCIONES.md')
         sys.exit(1)
     port = puerto_disponible(HOST, PORT)

@@ -66,12 +66,14 @@ class EspecialidadesTests(unittest.TestCase):
 
 
 class AdaptadorSqlServerSinInstanciaTests(unittest.TestCase):
-    def test_sin_conexion_configurada_falla_con_mensaje_claro(self):
+    def test_sin_conexion_ni_sql_server_falla_con_mensaje_claro(self):
+        sin_servidor=basedatos.SinSqlServer('No se encontró SQL Server en esta computadora')
         with patch.dict(os.environ,{},clear=True), \
-             patch.object(basedatos,'ARCHIVO_CONEXION',Path('no_existe')/'conexion.txt'):
-            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
+             patch.object(basedatos,'ARCHIVO_CONEXION',Path('no_existe')/'conexion.txt'), \
+             patch.object(basedatos,'detectar_conexion',side_effect=sin_servidor):
+            with self.assertRaisesRegex(basedatos.SinSqlServer,'No se encontró SQL Server'):
                 basedatos.cadena_conexion()
-            with self.assertRaisesRegex(RuntimeError,'HOSPITAL_SQLSERVER_CONNECTION_STRING'):
+            with self.assertRaisesRegex(basedatos.SinSqlServer,'No se encontró SQL Server'):
                 HospitalService(None,DATA)
 
     def test_sqlite_ya_no_es_una_opcion(self):
