@@ -2,9 +2,10 @@
 
 Las pruebas que guardan datos necesitan una base de SQL Server dedicada a
 pruebas, indicada en HOSPITAL_SQLSERVER_TEST_CONNECTION_STRING o en
-sqlserver/conexion_pruebas.txt. Su nombre debe contener "prueba" o "test",
-porque cada prueba borra y recrea todas las tablas. Sin esa configuración,
-esas pruebas se omiten.
+sqlserver/conexion_pruebas.txt. Si no se indica, se usa la instancia local
+que se detecte y la base GestorHospital_Pruebas, que se crea si falta. Su
+nombre debe contener "prueba" o "test", porque cada prueba borra y recrea
+todas las tablas. Sin SQL Server disponible, esas pruebas se omiten.
 """
 import os
 import unittest
@@ -18,19 +19,27 @@ TABLAS = ('notificaciones', 'suspensiones_doctor', 'ausencias', 'usuarios', 'cit
           'doctor_especialidades', 'especialidades_hospital', 'pacientes', 'doctores')
 
 
+BASE_PRUEBAS = 'GestorHospital_Pruebas'
+
+
 def cadena_prueba():
-    cadena = os.environ.get(VARIABLE, '').strip()
-    if not cadena and ARCHIVO.is_file():
-        lineas = [l.strip() for l in ARCHIVO.read_text(encoding='utf-8').splitlines()]
-        cadena = next((l for l in lineas if l and not l.startswith('#')), '')
-    if not cadena:
-        raise unittest.SkipTest(f'Define {VARIABLE} o crea sqlserver/conexion_pruebas.txt')
-    return cadena
+    cadena = os.environ.get(VARIABLE, '').strip() or basedatos._leer_cadena(ARCHIVO)
+    if cadena:
+        return cadena
+    # Sin configuración, usar el SQL Server local y crear la base de pruebas.
+    try:
+        return basedatos.detectar_conexion(BASE_PRUEBAS)
+    except basedatos.SinSqlServer as exc:
+        raise unittest.SkipTest(f'Sin SQL Server para pruebas ({exc}). Define {VARIABLE} '
+                                'o crea sqlserver/conexion_pruebas.txt') from exc
 
 
 def base_de_prueba():
     """Devuelve la cadena de conexión de la base de pruebas, sin tablas."""
     cadena = cadena_prueba()
+    nombre = (basedatos._base_de(cadena) or '').lower()
+    if 'prueba' in nombre or 'test' in nombre:
+        basedatos.crear_base_si_falta(cadena)
     with basedatos.conectar(cadena) as con:
         nombre = str(con.execute('SELECT DB_NAME() AS nombre').fetchone()[0] or '')
         if 'prueba' not in nombre.lower() and 'test' not in nombre.lower():

@@ -1,3 +1,4 @@
+# Solo hace falta si la detección automática de INICIAR.bat no encuentra tu servidor.
 # Copia este archivo como sqlserver/conexion.txt y deja una sola línea con tu cadena.
 # conexion.txt está en .gitignore: nunca lo subas a GitHub.
 # Para las pruebas, crea igual sqlserver/conexion_pruebas.txt apuntando a GestorHospital_Pruebas.

@@ -6,12 +6,16 @@ El sistema se ejecuta localmente con Python 3.10 o superior. Usa Microsoft SQL S
 
 ## Ejecutar
 
-1. Preparar SQL Server 2019+ y el ODBC Driver 18, crear la base `GestorHospital` e indicar la conexión. Los pasos completos están en **[`sqlserver/INSTRUCCIONES.md`](sqlserver/INSTRUCCIONES.md)**.
-2. Instalar el controlador de Python: `python -m pip install -r requirements.txt`.
-3. Abrir la carpeta del repositorio en Visual Studio Code y ejecutar `python app.py` (en Windows también funciona `INICIAR.bat`).
-4. Abrir la dirección de la terminal, normalmente `http://127.0.0.1:8000`.
+En Windows basta con descargar el repositorio y abrir **`INICIAR.bat`**. Necesita Python 3.10 o superior.
 
-Al iniciar, la aplicación crea en SQL Server las tablas que falten y las cuentas de demostración. Si no puede conectarse, muestra el error y no abre el navegador. **No abrir `frontend/mvp.html` directamente**: las operaciones necesitan el servidor Python.
+1. La primera vez instala `pyodbc` (el controlador de Python para SQL Server).
+2. Busca SQL Server en la computadora (instancias registradas, `localhost\SQLEXPRESS`, `localhost` y LocalDB) usando la cuenta de Windows, sin contraseña.
+3. Crea la base `GestorHospital` si no existe, sus tablas y las cuentas de demostración, y guarda la conexión encontrada en `sqlserver/conexion.txt` para los siguientes inicios.
+4. Abre el navegador en `http://127.0.0.1:8000`.
+
+Si la computadora no tiene SQL Server o el ODBC Driver, `INICIAR.bat` ofrece instalarlos con **`INSTALAR_SQLSERVER.bat`** (SQL Server 2022 Express y ODBC Driver 18, mediante `winget`) y después arranca la aplicación.
+
+Para usar otro servidor o un usuario de SQL Server, indica la conexión a mano como se explica en **[`sqlserver/INSTRUCCIONES.md`](sqlserver/INSTRUCCIONES.md)**. Fuera de Windows: `python -m pip install -r requirements.txt` y `python app.py`. **No abrir `frontend/mvp.html` directamente**: las operaciones necesitan el servidor Python.
 
 ## Cuentas iniciales
 
@@ -61,7 +65,7 @@ El paciente debe tener un correo registrado. Si SMTP no está configurado, la no
 ## Archivos principales
 
 - `src/gestor_citas.py`: cálculo funcional de disponibilidad.
-- `src/basedatos.py`: conexión a SQL Server, transacciones y lectura de resultados.
+- `src/basedatos.py`: detección de SQL Server, conexión, transacciones y lectura de resultados.
 - `src/mvp.py`: modelos y operaciones básicas sobre la base de datos.
 - `src/operaciones_extra.py`: pacientes, confirmaciones y reprogramación; conserva reglas previas de disponibilidad para bases existentes.
 - `src/autenticacion.py`: cuentas, contraseñas, sesiones y permisos.
@@ -69,6 +73,7 @@ El paciente debe tener un correo registrado. Si SMTP no está configurado, la no
 - `frontend/mvp.html`, `mvp.css`, `mvp.js`: interfaz principal y calendario del paciente.
 - `tests/`: pruebas automatizadas.
 - `sqlserver/schema.sql`: esquema T-SQL; `sqlserver/migrar_desde_sqlite.py`: migración de datos de versiones anteriores.
+- `INICIAR.bat`: inicia la aplicación; `INSTALAR_SQLSERVER.bat`: instala SQL Server Express y el ODBC Driver si faltan.
 - `docs/`: diagrama, reporte e instrucciones de laboratorio.
 
 ## Pruebas
@@ -77,7 +82,7 @@ El paciente debe tener un correo registrado. Si SMTP no está configurado, la no
 python -m unittest discover -s tests -v
 ```
 
-Las pruebas que guardan datos usan una base de SQL Server **solo para pruebas** (por ejemplo `GestorHospital_Pruebas`), indicada en `HOSPITAL_SQLSERVER_TEST_CONNECTION_STRING` o en `sqlserver/conexion_pruebas.txt`. Cada prueba borra y recrea sus tablas, por eso se niegan a usar una base cuyo nombre no contenga `prueba` o `test`. Sin esa configuración se omiten y solo corren las pruebas que no usan la base.
+Las pruebas que guardan datos usan una base de SQL Server **solo para pruebas**. Sin configuración usan el SQL Server local que se detecte y la base `GestorHospital_Pruebas`, que se crea si falta; también se puede indicar otra en `HOSPITAL_SQLSERVER_TEST_CONNECTION_STRING` o en `sqlserver/conexion_pruebas.txt`. Cada prueba borra y recrea sus tablas, por eso se niegan a usar una base cuyo nombre no contenga `prueba` o `test`. Si no hay SQL Server disponible se omiten y solo corren las pruebas que no usan la base.
 
 ## Privacidad
 
