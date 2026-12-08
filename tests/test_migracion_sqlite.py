@@ -10,11 +10,12 @@ from datetime import timedelta
 from pathlib import Path
 
 from src.autenticacion import AutenticacionService, SinSesion
-from src.operaciones_extra import HospitalService
+from src.autenticacion import _hash as hash_contrasena
+from src.servicios import HospitalService
 from sqlserver.migrar_desde_sqlite import migrar
 from tests.apoyo import base_de_prueba
 
-DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
+DATA = Path(__file__).resolve().parents[1] / 'data' / 'medicos_iniciales.json'
 
 
 @contextmanager
@@ -63,7 +64,7 @@ def crear_sqlite_antigua(ruta, fecha_futura, con_motivo=True):
             salt = secrets.token_bytes(16)
             con.execute('INSERT INTO usuarios(usuario,nombre,rol,salt,password_hash,doctor_id,paciente_id) '
                         'VALUES (?,?,?,?,?,?,?)', (usuario, nombre, rol, salt,
-                        AutenticacionService._hash('Demo2026!', salt), doctor_id, paciente_id))
+                        hash_contrasena('Demo2026!', salt), doctor_id, paciente_id))
 
 
 class MigracionSqliteTests(unittest.TestCase):

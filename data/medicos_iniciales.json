@@ -1,0 +1,7 @@
+{
+  "doctores": [
+    {"id": "MED001", "nombre": "Dra. Ana Lopez", "especialidad": "Medicina general"},
+    {"id": "MED002", "nombre": "Dr. Carlos Martinez", "especialidad": "Cardiologia"},
+    {"id": "MED003", "nombre": "Dra. Sofia Hernandez", "especialidad": "Pediatria"}
+  ]
+}

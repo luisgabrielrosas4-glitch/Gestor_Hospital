@@ -1,9 +1,10 @@
+"""Cálculo funcional de horarios libres (src/horarios.py)."""
 import unittest
 from copy import deepcopy
-from src.gestor_citas import Cita, Error, Exito, HORARIO_LABORAL, Intervalo, buscar_disponibilidad, calcular_fin, dividir_hueco, fusionar
+from src.horarios import Cita, Error, Exito, HORARIO_LABORAL, Intervalo, buscar_disponibilidad, calcular_fin, dividir_hueco, fusionar
 
 
-class GestorCitasTests(unittest.TestCase):
+class HorariosTests(unittest.TestCase):
     def assertDisponibles(self, citas, duracion, esperados):
         original = deepcopy(citas)
         resultado = buscar_disponibilidad(citas, HORARIO_LABORAL, duracion)

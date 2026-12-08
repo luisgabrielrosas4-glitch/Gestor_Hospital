@@ -10,12 +10,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from src.autenticacion import AutenticacionService, SinSesion
-from src.mvp import ReglaNegocioError
-from src.operaciones_extra import HospitalService
+from src.errores import ReglaNegocioError
+from src.servicios import HospitalService
 import src.servidor as api
 from tests.apoyo import base_de_prueba
 
-DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
+DATA = Path(__file__).resolve().parents[1] / 'data' / 'medicos_iniciales.json'
 
 
 class BajaYDirectorioTests(unittest.TestCase):
@@ -81,13 +81,13 @@ class BajaYDirectorioTests(unittest.TestCase):
     def test_doctora_ve_solo_su_agenda_y_personal_solo_directorio(self):
         self.svc.agendar('MED001', self.fecha, 540, 30, paciente_nombre='Paciente Uno')
         self.svc.agendar('MED002', self.fecha, 540, 30, paciente_nombre='Paciente Dos')
-        viejo_svc, viejo_auth = api.SERVICE, api.AUTH
-        api.SERVICE, api.AUTH = self.svc, self.auth
-        server = ThreadingHTTPServer(('127.0.0.1', 0), api.Handler)
+        viejo_svc, viejo_auth = api.HOSPITAL, api.AUTENTICACION
+        api.HOSPITAL, api.AUTENTICACION = self.svc, self.auth
+        server = ThreadingHTTPServer(('127.0.0.1', 0), api.ManejadorHTTP)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5),
-                                 setattr(api, 'SERVICE', viejo_svc), setattr(api, 'AUTH', viejo_auth)))
+                                 setattr(api, 'HOSPITAL', viejo_svc), setattr(api, 'AUTENTICACION', viejo_auth)))
         base = f'http://127.0.0.1:{server.server_port}'
 
         def req(path, role):
@@ -99,16 +99,16 @@ class BajaYDirectorioTests(unittest.TestCase):
             except HTTPError as err:
                 return err.code, json.loads(err.read())
 
-        status, doc = req('/api/mvp/citas', 'doctora')
+        status, doc = req('/api/citas', 'doctora')
         self.assertEqual(status, 200)
         self.assertEqual(len(doc['citas']), 1)
         self.assertEqual(doc['citas'][0]['doctor_id'], 'MED001')
-        status, directory = req('/api/mvp/doctores/directorio', 'recepcion')
+        status, directory = req('/api/doctores/directorio', 'recepcion')
         self.assertEqual(status, 200)
         self.assertTrue(all('paciente_nombre' not in d for d in directory['doctores']))
-        self.assertEqual(req('/api/mvp/pacientes', 'paciente')[0], 403)
-        self.assertEqual(req('/api/mvp/doctores/admin', 'recepcion')[0], 403)
-        self.assertEqual(req('/api/mvp/doctores/directorio', 'paciente')[0], 403)
+        self.assertEqual(req('/api/pacientes', 'paciente')[0], 403)
+        self.assertEqual(req('/api/doctores/admin', 'recepcion')[0], 403)
+        self.assertEqual(req('/api/doctores/directorio', 'paciente')[0], 403)
 
 
 if __name__ == '__main__':

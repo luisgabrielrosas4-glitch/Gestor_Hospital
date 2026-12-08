@@ -10,12 +10,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from src.autenticacion import AutenticacionService, SinSesion
-from src.mvp import ReglaNegocioError
-from src.operaciones_extra import HospitalService
+from src.errores import ReglaNegocioError
+from src.servicios import HospitalService
 import src.servidor as api
 from tests.apoyo import base_de_prueba
 
-DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
+DATA=Path(__file__).resolve().parents[1]/'data'/'medicos_iniciales.json'
 BASE=Path(__file__).resolve().parents[1]
 
 
@@ -94,14 +94,15 @@ class IdentidadesYEmpalmes(unittest.TestCase):
         self.assertIn(cita['id'],[c['id'] for c in nuevo.proximas_citas(self.pid)])
 
     def test_interfaz_calendario_muestra_pendientes_y_un_acceso_doctor(self):
-        html=(BASE/'frontend/mvp.html').read_text(encoding='utf-8')
-        js=(BASE/'frontend/mvp.js').read_text(encoding='utf-8')
+        html=(BASE/'frontend/index.html').read_text(encoding='utf-8')
+        calendario=(BASE/'frontend/js/calendario.js').read_text(encoding='utf-8')
+        sesion=(BASE/'frontend/js/sesion.js').read_text(encoding='utf-8')
         self.assertEqual(html.count('data-demo="doctor"'),1)
         self.assertNotIn('data-demo="doctora"',html)
         self.assertIn('id="doctor-id-login"',html)
         self.assertIn('id="patient-key"',html)
-        self.assertIn("['programada','pendiente_reagendar'].includes(c.estado)",js)
-        self.assertIn('clave_paciente',js)
+        self.assertIn("['programada', 'pendiente_reagendar'].includes(c.estado)",calendario)
+        self.assertIn('clave_paciente',sesion)
 
 
 class PruebasAPIIdentidades(unittest.TestCase):
@@ -111,9 +112,9 @@ class PruebasAPIIdentidades(unittest.TestCase):
         self.svc=HospitalService(self.db,DATA)
         self.auth=AutenticacionService(self.db)
         self.fecha=(self.svc.hoy()+timedelta(days=3)).isoformat()
-        self.before_svc,self.before_auth=api.SERVICE,api.AUTH
-        api.SERVICE,api.AUTH=self.svc,self.auth
-        self.server=ThreadingHTTPServer(('127.0.0.1',0),api.Handler)
+        self.before_svc,self.before_auth=api.HOSPITAL,api.AUTENTICACION
+        api.HOSPITAL,api.AUTENTICACION=self.svc,self.auth
+        self.server=ThreadingHTTPServer(('127.0.0.1',0),api.ManejadorHTTP)
         self.t=threading.Thread(target=self.server.serve_forever,daemon=True)
         self.t.start()
         self.base=f'http://127.0.0.1:{self.server.server_port}'
@@ -122,7 +123,7 @@ class PruebasAPIIdentidades(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.t.join(timeout=5)
-        api.SERVICE,api.AUTH=self.before_svc,self.before_auth
+        api.HOSPITAL,api.AUTENTICACION=self.before_svc,self.before_auth
         self.tmp.cleanup()
 
     def req(self,path,data=None,token=None):
@@ -141,29 +142,29 @@ class PruebasAPIIdentidades(unittest.TestCase):
         return self.auth.login(login,'Demo2026!')['token']
 
     def test_login_doctor_y_contra_chequeo_de_agenda(self):
-        status,data=self.req('/api/mvp/auth/login',{'doctor_id':'MED002','password':'Demo2026!'})
+        status,data=self.req('/api/auth/login',{'doctor_id':'MED002','password':'Demo2026!'})
         self.assertEqual(status,200)
         self.assertEqual(data['usuario']['doctor_id'],'MED002')
         self.assertEqual(data['usuario']['rol'],'doctor')
-        st,agenda=self.req('/api/mvp/citas',token=data['token'])
+        st,agenda=self.req('/api/citas',token=data['token'])
         self.assertEqual(st,200)
         self.assertTrue(all(c['doctor_id']=='MED002' for c in agenda['citas']))
 
     def test_directorio_solo_recepcion_y_administracion(self):
-        self.assertEqual(self.req('/api/mvp/doctores/directorio',token=self.token('recepcion'))[0],200)
-        self.assertEqual(self.req('/api/mvp/doctores/directorio',token=self.token('admin'))[0],200)
-        self.assertEqual(self.req('/api/mvp/doctores/directorio',token=self.token('paciente'))[0],403)
-        self.assertEqual(self.req('/api/mvp/doctores/directorio',token=self.token('doctora'))[0],403)
-        self.assertEqual(self.req('/api/mvp/auth/login', {'usuario':'consulta','password':'Demo2026!'})[0],401)
+        self.assertEqual(self.req('/api/doctores/directorio',token=self.token('recepcion'))[0],200)
+        self.assertEqual(self.req('/api/doctores/directorio',token=self.token('admin'))[0],200)
+        self.assertEqual(self.req('/api/doctores/directorio',token=self.token('paciente'))[0],403)
+        self.assertEqual(self.req('/api/doctores/directorio',token=self.token('doctora'))[0],403)
+        self.assertEqual(self.req('/api/auth/login', {'usuario':'consulta','password':'Demo2026!'})[0],401)
 
     def test_eliminar_ultima_cuenta_medica_deja_cita_pendiente(self):
         pacid=self.auth.login('paciente','Demo2026!')['usuario']['paciente_id']
         cita=self.svc.agendar('MED002',self.fecha,600,30,paciente_id=pacid)
         medico=next(u for u in self.auth.usuarios() if u['usuario']=='doctor_carlos')
-        st,result=self.req(f"/api/mvp/usuarios/{medico['id']}/eliminar",{},self.token('admin'))
+        st,result=self.req(f"/api/usuarios/{medico['id']}/eliminar",{},self.token('admin'))
         self.assertEqual(st,200,result)
         self.assertEqual(self.svc.confirmacion(cita['id'])['estado'],'pendiente_reagendar')
-        _,r=self.req('/api/mvp/citas',token=self.token('paciente'))
+        _,r=self.req('/api/citas',token=self.token('paciente'))
         visible=next(c for c in r['citas'] if c['id']==cita['id'])
         self.assertEqual(visible['estado'],'pendiente_reagendar')
 

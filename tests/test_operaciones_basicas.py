@@ -1,20 +1,24 @@
-"""Pruebas de operaciones documentadas: consulta, alta, cancelacion y sus validaciones."""
+"""Operaciones básicas: consultar horarios, agendar, cancelar y sus validaciones."""
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
-from src.mvp import HospitalService, ReglaNegocioError
+from src.errores import ReglaNegocioError
+from src.servicios import HospitalService
 from tests.apoyo import base_de_prueba
 
 
-class MVPTests(unittest.TestCase):
+class OperacionesBasicasTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = base_de_prueba()
         self.service = HospitalService(self.path)
-        self.fecha = '2026-11-09'
+        # Fechas futuras: no se permite agendar en días que ya pasaron.
+        self.fecha = (self.service.hoy() + timedelta(days=30)).isoformat()
+        self.fecha_siguiente = (self.service.hoy() + timedelta(days=31)).isoformat()
 
     def test_01_doctores_precargados(self):
         self.assertEqual([d['id'] for d in self.service.listar_doctores()], ['MED001', 'MED002', 'MED003'])
@@ -64,7 +68,7 @@ class MVPTests(unittest.TestCase):
 
     def test_09_otra_fecha_mismo_horario_valida(self):
         self.service.agendar('MED001', self.fecha, 480, 30, 'Paciente A')
-        self.service.agendar('MED001', '2026-11-10', 480, 30, 'Paciente B')
+        self.service.agendar('MED001', self.fecha_siguiente, 480, 30, 'Paciente B')
         self.assertEqual(len(self.service.listar_citas()), 2)
         self.assertEqual(len(self.service.listar_citas(self.fecha)), 1)
 

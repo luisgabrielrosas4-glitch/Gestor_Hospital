@@ -9,11 +9,11 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from src.autenticacion import AutenticacionService
-from src.operaciones_extra import HospitalService
+from src.servicios import HospitalService
 import src.servidor as servidor
 from tests.apoyo import base_de_prueba
 
-DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
+DATA=Path(__file__).resolve().parents[1]/'data'/'medicos_iniciales.json'
 BASE=Path(__file__).resolve().parents[1]
 
 
@@ -41,19 +41,19 @@ class TestVistasCalendario(unittest.TestCase):
         self.assertEqual(self.auth.login('doctor_carlos','Demo2026!')['usuario']['doctor_id'],'MED002')
 
     def test_doctor_solo_ve_su_agenda_y_paciente_solo_sus_citas(self):
-        original_svc,original_auth=servidor.SERVICE,servidor.AUTH
-        servidor.SERVICE,servidor.AUTH=self.servicio,self.auth
-        server=ThreadingHTTPServer(('127.0.0.1',0),servidor.Handler)
+        original_svc,original_auth=servidor.HOSPITAL,servidor.AUTENTICACION
+        servidor.HOSPITAL,servidor.AUTENTICACION=self.servicio,self.auth
+        server=ThreadingHTTPServer(('127.0.0.1',0),servidor.ManejadorHTTP)
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
-        self.addCleanup(lambda:(server.shutdown(),server.server_close(),thread.join(timeout=5),setattr(servidor,'SERVICE',original_svc),setattr(servidor,'AUTH',original_auth)))
+        self.addCleanup(lambda:(server.shutdown(),server.server_close(),thread.join(timeout=5),setattr(servidor,'HOSPITAL',original_svc),setattr(servidor,'AUTENTICACION',original_auth)))
         pid=self.auth.login('paciente','Demo2026!')['usuario']['paciente_id']
         cita1=self.servicio.agendar('MED001',self.fecha,540,30,paciente_id=pid)
         cita2=self.servicio.agendar('MED002',self.fecha,600,30,paciente_id=pid)
         self.servicio.agendar('MED003',self.fecha,660,30,'Otro paciente')
         def agenda(login):
             token=self.auth.login(login,'Demo2026!')['token']
-            r=Request(f'http://127.0.0.1:{server.server_port}/api/mvp/citas',headers={'Authorization':f'Bearer {token}'})
+            r=Request(f'http://127.0.0.1:{server.server_port}/api/citas',headers={'Authorization':f'Bearer {token}'})
             with urlopen(r,timeout=5) as resp:return json.loads(resp.read())['citas']
         self.assertEqual({c['doctor_id'] for c in agenda('doctora')},{'MED001'})
         self.assertEqual({c['doctor_id'] for c in agenda('doctor_carlos')},{'MED002'})
@@ -62,8 +62,9 @@ class TestVistasCalendario(unittest.TestCase):
         self.assertEqual({c['doctor_nombre'] for c in agenda('paciente')},{'Dra. Ana Lopez','Dr. Carlos Martinez'})
 
     def test_interfaz_sin_ausencias_y_con_calendario(self):
-        html=(BASE/'frontend/mvp.html').read_text(encoding='utf8')
-        js=(BASE/'frontend/mvp.js').read_text(encoding='utf8')
+        html=(BASE/'frontend/index.html').read_text(encoding='utf8')
+        sesion=(BASE/'frontend/js/sesion.js').read_text(encoding='utf8')
+        calendario=(BASE/'frontend/js/calendario.js').read_text(encoding='utf8')
         self.assertNotIn('Ausencias médicas',html)
         self.assertNotIn('id="absences-area"',html)
         self.assertIn('id="patient-calendar-area"',html)
@@ -72,9 +73,10 @@ class TestVistasCalendario(unittest.TestCase):
         self.assertIn('data-demo="doctor"',html)
         self.assertNotIn('data-demo="doctor_carlos"',html)
         self.assertIn('id="doctor-id-login"',html)
-        self.assertIn("$('availability-area').hidden = !puedeConsultar;",js)
-        self.assertIn('const puedeConsultar = !soloDoctor && !soloPaciente',js)
-        self.assertIn("if (soloPaciente) await cargarCalendarioPaciente()",js)
-        self.assertIn("citasCalendario=r.citas.filter(c=>['programada','pendiente_reagendar'].includes(c.estado))",js)
+        # Buscar horarios solo para recepción y administración; el paciente ve su calendario.
+        self.assertIn("$('availability-area').hidden = !gestiona;",sesion)
+        self.assertIn("$('patient-calendar-area').hidden = !esPaciente;",sesion)
+        self.assertIn("if (esRol('paciente')) await cargarCalendario();",sesion)
+        self.assertIn("citas = respuesta.citas.filter(c => ['programada', 'pendiente_reagendar'].includes(c.estado));",calendario)
 
 if __name__=='__main__':unittest.main()

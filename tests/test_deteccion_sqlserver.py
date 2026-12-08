@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src import basedatos
+from src.basedatos import conexion, deteccion
 
 DRIVER18 = 'ODBC Driver 18 for SQL Server'
 
@@ -52,13 +53,13 @@ def pyodbc_falso(drivers=(DRIVER18,), disponibles=()):
 
 class DeteccionTests(unittest.TestCase):
     def setUp(self):
-        basedatos._servidor_detectado = None
-        self.addCleanup(setattr, basedatos, '_servidor_detectado', None)
+        deteccion._servidor_detectado = None
+        self.addCleanup(setattr, deteccion, '_servidor_detectado', None)
 
     def detectar(self, modulo, servidores, base='GestorHospital'):
         with patch.dict(sys.modules, {'pyodbc': modulo}), \
-             patch.object(basedatos, 'servidores_locales', return_value=list(servidores)):
-            return basedatos.detectar_conexion(base)
+             patch.object(deteccion, 'servidores_locales', return_value=list(servidores)):
+            return deteccion.detectar_conexion(base)
 
     def test_usa_la_primera_instancia_que_responde_y_crea_la_base(self):
         modulo = pyodbc_falso(disponibles=('localhost',))
@@ -95,30 +96,30 @@ class DeteccionTests(unittest.TestCase):
     def test_sin_pyodbc_es_falta_de_sql_server(self):
         with patch.dict(sys.modules, {'pyodbc': None}):
             with self.assertRaisesRegex(basedatos.SinSqlServer, 'pyodbc'):
-                basedatos.detectar_conexion()
+                deteccion.detectar_conexion()
 
     def test_la_conexion_detectada_se_guarda_y_se_reutiliza(self):
         with tempfile.TemporaryDirectory() as tmp:
             archivo = Path(tmp) / 'conexion.txt'
             with patch.dict(os.environ, {}, clear=True), \
-                 patch.object(basedatos, 'ARCHIVO_CONEXION', archivo), \
-                 patch.object(basedatos, 'detectar_conexion', return_value='DRIVER={x};SERVER=y') as detectar:
-                self.assertEqual(basedatos.cadena_conexion(), 'DRIVER={x};SERVER=y')
-                self.assertEqual(basedatos.cadena_conexion(), 'DRIVER={x};SERVER=y')
+                 patch.object(deteccion, 'ARCHIVO_CONEXION', archivo), \
+                 patch.object(deteccion, 'detectar_conexion', return_value='DRIVER={x};SERVER=y') as detectar:
+                self.assertEqual(deteccion.cadena_conexion(), 'DRIVER={x};SERVER=y')
+                self.assertEqual(deteccion.cadena_conexion(), 'DRIVER={x};SERVER=y')
             self.assertEqual(detectar.call_count, 1)
             self.assertTrue(archivo.read_text(encoding='utf-8').startswith('# '))
 
     def test_la_configuracion_explicita_no_detecta(self):
         with patch.dict(os.environ, {basedatos.VARIABLE_CONEXION: 'DRIVER={x};SERVER=z'}, clear=True), \
-             patch.object(basedatos, 'detectar_conexion') as detectar:
-            self.assertEqual(basedatos.cadena_conexion(), 'DRIVER={x};SERVER=z')
+             patch.object(deteccion, 'detectar_conexion') as detectar:
+            self.assertEqual(deteccion.cadena_conexion(), 'DRIVER={x};SERVER=z')
         detectar.assert_not_called()
 
 
 class InstanciasTests(unittest.TestCase):
     def test_sin_registro_usa_ubicaciones_comunes(self):
         with patch.dict(sys.modules, {'winreg': None}):
-            self.assertEqual(basedatos.servidores_locales(), list(basedatos.SERVIDORES_COMUNES))
+            self.assertEqual(deteccion.servidores_locales(), list(deteccion.SERVIDORES_COMUNES))
 
     def test_instancias_del_registro_primero_y_sin_repetir(self):
         winreg = types.ModuleType('winreg')
@@ -145,7 +146,7 @@ class InstanciasTests(unittest.TestCase):
 
         winreg.OpenKey, winreg.EnumValue = abrir, enumerar
         with patch.dict(sys.modules, {'winreg': winreg}):
-            self.assertEqual(basedatos.servidores_locales(),
+            self.assertEqual(deteccion.servidores_locales(),
                              ['localhost\\SQLEXPRESS', 'localhost', 'localhost\\ESCUELA',
                               '(localdb)\\MSSQLLocalDB'])
 
@@ -174,17 +175,17 @@ class BaseInexistenteTests(unittest.TestCase):
                 return False
 
         error = Exception('Cannot open database "GestorHospital" requested by the login. (4060)')
-        with patch.object(basedatos, 'conectar', side_effect=[error, ConFalsa()]) as conectar, \
-             patch.object(basedatos, 'crear_base_si_falta') as crear:
-            basedatos.preparar_esquema('SERVER=x;DATABASE=GestorHospital')
+        with patch.object(conexion, 'conectar', side_effect=[error, ConFalsa()]) as conectar, \
+             patch.object(conexion, 'crear_base_si_falta') as crear:
+            conexion.preparar_esquema('SERVER=x;DATABASE=GestorHospital')
         crear.assert_called_once_with('SERVER=x;DATABASE=GestorHospital')
         self.assertEqual(conectar.call_count, 2)
 
     def test_otros_errores_no_crean_la_base(self):
-        with patch.object(basedatos, 'conectar', side_effect=Exception('Login failed (18456)')), \
-             patch.object(basedatos, 'crear_base_si_falta') as crear:
+        with patch.object(conexion, 'conectar', side_effect=Exception('Login failed (18456)')), \
+             patch.object(conexion, 'crear_base_si_falta') as crear:
             with self.assertRaisesRegex(Exception, '18456'):
-                basedatos.preparar_esquema('SERVER=x;DATABASE=GestorHospital')
+                conexion.preparar_esquema('SERVER=x;DATABASE=GestorHospital')
         crear.assert_not_called()
 
 
