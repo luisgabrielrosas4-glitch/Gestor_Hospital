@@ -97,6 +97,8 @@ Por ejemplo, cuando recepción pulsa **Confirmar cita**:
 
 El [diagrama de clases](docs/diagrama_clases.svg) muestra cómo se relacionan.
 
+**¿Nuevo en el proyecto?** La guía [Aprende MedAgenda en un día](docs/aprende_en_un_dia.md) recorre todo el código en orden, con ejercicios y respuestas.
+
 ## Pruebas
 
 ```bash
