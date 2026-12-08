@@ -6,11 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.autenticacion import AutenticacionService
-from src.mvp import ReglaNegocioError
-from src.operaciones_extra import HospitalService
+from src.errores import ReglaNegocioError
+from src.servicios import HospitalService
 from tests.apoyo import base_de_prueba
 
-DATA = Path(__file__).resolve().parents[1] / 'data' / 'citas_ficticias.json'
+DATA = Path(__file__).resolve().parents[1] / 'data' / 'medicos_iniciales.json'
 TZ = timezone(timedelta(hours=-6))
 
 

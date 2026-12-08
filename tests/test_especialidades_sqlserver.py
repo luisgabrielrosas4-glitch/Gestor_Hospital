@@ -6,12 +6,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from src.mvp import ReglaNegocioError
-from src.operaciones_extra import HospitalService
+from src.errores import ReglaNegocioError
+from src.servicios import HospitalService
 from src import basedatos
+from src.basedatos import deteccion
 from tests.apoyo import base_de_prueba
 
-DATA=Path(__file__).resolve().parents[1]/'data'/'citas_ficticias.json'
+DATA=Path(__file__).resolve().parents[1]/'data'/'medicos_iniciales.json'
 
 
 class EspecialidadesTests(unittest.TestCase):
@@ -69,8 +70,8 @@ class AdaptadorSqlServerSinInstanciaTests(unittest.TestCase):
     def test_sin_conexion_ni_sql_server_falla_con_mensaje_claro(self):
         sin_servidor=basedatos.SinSqlServer('No se encontró SQL Server en esta computadora')
         with patch.dict(os.environ,{},clear=True), \
-             patch.object(basedatos,'ARCHIVO_CONEXION',Path('no_existe')/'conexion.txt'), \
-             patch.object(basedatos,'detectar_conexion',side_effect=sin_servidor):
+             patch.object(deteccion,'ARCHIVO_CONEXION',Path('no_existe')/'conexion.txt'), \
+             patch.object(deteccion,'detectar_conexion',side_effect=sin_servidor):
             with self.assertRaisesRegex(basedatos.SinSqlServer,'No se encontró SQL Server'):
                 basedatos.cadena_conexion()
             with self.assertRaisesRegex(basedatos.SinSqlServer,'No se encontró SQL Server'):
@@ -86,7 +87,7 @@ class AdaptadorSqlServerSinInstanciaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archivo=Path(tmp)/'conexion.txt'
             archivo.write_text('# comentario\n\nDRIVER={ODBC Driver 18 for SQL Server};SERVER=x\n',encoding='utf-8')
-            with patch.dict(os.environ,{},clear=True), patch.object(basedatos,'ARCHIVO_CONEXION',archivo):
+            with patch.dict(os.environ,{},clear=True), patch.object(deteccion,'ARCHIVO_CONEXION',archivo):
                 self.assertEqual(basedatos.cadena_conexion(),'DRIVER={ODBC Driver 18 for SQL Server};SERVER=x')
 
     def test_fila_es_compatible_con_diccionario_y_posicion(self):

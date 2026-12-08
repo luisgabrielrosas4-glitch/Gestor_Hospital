@@ -17,6 +17,25 @@ Iniciar con `python app.py`. Las cuentas de inicio son `admin`, `doctora`, `doct
 13. **Privacidad (R13).** Comprobar que `recepcion` no abre los datos de administración y que `paciente` no ve citas ajenas y que `doctora` no consulta agendas de otros médicos.
 14. **Vista de los doctores.** Comprobar que las cuentas médicas solo muestran el listado de citas del consultorio, sin controles de disponibilidad ni ausencias.
 
+## Dónde está cada requisito en el código
+
+| Requisito | Pantalla (frontend/js/) | Regla (src/) | Pruebas (tests/) |
+|---|---|---|---|
+| R01 Registrar paciente | `pacientes.js` | `servicios/pacientes.py` → `registrar_paciente` | `test_requisitos_completos.py` |
+| R02 Registrar médico | `medicos.js` → `registrarDoctor` | `servicios/medicos.py` → `registrar_doctor` | `test_especialidades_sqlserver.py` |
+| R03 Inicio de sesión y roles | `sesion.js` | `autenticacion.py` → `login`, `validar`, `exigir` | `test_autenticacion.py`, `test_cuatro_perfiles.py` |
+| R04 Consultar horarios | `disponibilidad.js` → `buscarHorarios` | `servicios/citas.py` → `disponibilidad` + `horarios.py` | `test_operaciones_basicas.py`, `test_horarios.py` |
+| R05 Agendar | `disponibilidad.js` → `registrarCita` | `servicios/citas.py` → `agendar` | `test_operaciones_basicas.py` |
+| R06 Empalmes | — | `servicios/consultas.py` → `se_empalma` | `test_operaciones_basicas.py`, `test_identidades_y_empalmes.py` |
+| R07 Cancelar | `agenda.js` → `cancelarCita` | `servicios/citas.py` → `cancelar` | `test_operaciones_basicas.py` |
+| R08 Reprogramar | `agenda.js` → `guardarReprogramacion` | `servicios/citas.py` → `reprogramar` | `test_requisitos_completos.py` |
+| R09 Próximas citas del paciente | `calendario.js` | `servicios/citas.py` → `proximas_citas` | `test_vistas_calendario.py` |
+| R10 Agenda del médico | `agenda.js` | `api.py` → `ver_citas` | `test_vistas_calendario.py` |
+| R11 Usuarios | `usuarios.js` | `autenticacion.py` → `crear_usuario`, `actualizar_usuario`, `eliminar_usuario` | `test_cambios_roles.py` |
+| R12 Confirmaciones | `disponibilidad.js` (mensaje de estado) | `servicios/consultas.py` → `texto_confirmacion`, `correo.py` | `test_requisitos_completos.py` |
+| R13 Privacidad | `sesion.js` (qué se muestra) | `api.py` (`roles=` en cada ruta) | `test_autenticacion.py`, `test_pruebas_maestra.py` |
+| Baja de médicos | `medicos.js` → `cambiarEstadoDoctor` | `servicios/medicos.py` → `dar_baja_doctor` | `test_pruebas_maestra.py` |
+
 Para ejecutar las pruebas automatizadas:
 
 ```bash

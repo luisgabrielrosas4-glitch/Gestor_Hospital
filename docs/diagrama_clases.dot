@@ -1,0 +1,76 @@
+// Diagrama de clases de MedAgenda. Para regenerar las imágenes:
+//   dot -Tsvg docs/diagrama_clases.dot -o docs/diagrama_clases.svg
+//   dot -Tpng -Gdpi=150 docs/diagrama_clases.dot -o docs/diagrama_clases.png
+digraph MedAgenda {
+  graph [rankdir=TB, bgcolor="white", splines=polyline, nodesep=0.45, ranksep=0.6,
+         pad=0.25, fontname="DejaVu Sans", fontsize=16, compound=true,
+         label="MedAgenda — Diagrama de clases", labelloc=t];
+  node [shape=record, style="filled", fontname="DejaVu Sans", fontsize=10,
+        fillcolor="#f4faf8", color="#247d71", fontcolor="#1a3940", margin="0.14,0.10"];
+  edge [fontname="DejaVu Sans", fontsize=9, color="#527580", arrowsize=.65];
+
+  // Capa web
+  ManejadorHTTP [fillcolor="#edf3fc", color="#718bb0",
+    label="{ManejadorHTTP\n(src/servidor.py)|+ do_GET()\l+ do_POST()\l- _llamar_api(metodo, direccion)\l- _enviar_archivo(nombre)\l}"];
+  Ruta [fillcolor="#edf3fc", color="#718bb0",
+    label="{Ruta\n(src/api.py)|+ metodo: str\l+ partes: tuple\l+ funcion\l+ roles: tuple?\l+ publica: bool\l|+ coincide(metodo, partes)\l}"];
+  Peticion [fillcolor="#edf3fc", color="#718bb0",
+    label="{Peticion\n(src/api.py)|+ hospital\l+ auth\l+ usuario: Usuario?\l+ variables, consulta, datos: dict\l}"];
+
+  // Servicios
+  AutenticacionService [fillcolor="#e5f2ee",
+    label="{AutenticacionService\n(src/autenticacion.py)|+ login(usuario, password, doctor_id)\l+ validar(token): Usuario\l+ logout(token)\l+ exigir(usuario, *roles)\l+ crear_usuario(...)\l+ actualizar_usuario(...)\l+ eliminar_usuario(...)\l}"];
+  HospitalService [fillcolor="#e5f2ee",
+    label="{HospitalService\n(src/servicios/__init__.py)|reúne las operaciones de sus 5 clases base\l}"];
+  ServicioBase [label="{ServicioBase\n(servicios/base.py)|+ cadena_conexion: str\l|+ ahora() / hoy()\l- _conexion()\l- _cargar_datos_iniciales()\l}"];
+  Medicos [label="{Medicos\n(servicios/medicos.py)|+ listar_doctores()\l+ registrar_doctor(...)\l+ directorio_medicos()\l+ impacto_doctor(id)\l+ dar_baja_doctor(id)\l+ reactivar_doctor(id)\l}"];
+  Pacientes [label="{Pacientes\n(servicios/pacientes.py)|+ registrar_paciente(...)\l+ listar_pacientes()\l+ notificaciones(paciente_id)\l+ marcar_leida(...)\l}"];
+  Citas [label="{Citas\n(servicios/citas.py)|+ disponibilidad(doctor, fecha, duracion)\l+ agendar(...)\l+ cancelar(id, motivo)\l+ reprogramar(...)\l+ listar_citas(...)\l+ proximas_citas(paciente_id)\l+ confirmacion(id)\l+ resumen()\l}"];
+  Ausencias [label="{Ausencias\n(servicios/ausencias.py)|+ notificar_ausencia(...)\l+ listar_ausencias(...)\l+ levantar_ausencia(id)\l}"];
+
+  // Cálculo funcional
+  Horarios [fillcolor="#fff6e5", color="#b8860b",
+    label="{«módulo funcional»\nhorarios.py|+ buscar_disponibilidad(citas, horario, duracion): Exito \| Error\l+ fusionar(intervalos)\l+ calcular_huecos(ocupados, horario)\l+ dividir_hueco(hueco, duracion)\l}"];
+  Intervalo [fillcolor="#fff6e5", color="#b8860b", label="{Intervalo «inmutable»|+ inicio: int\l+ fin: int\l}"];
+
+  // Datos (tablas de SQL Server)
+  Usuario [label="{Usuario|+ id: int\l+ usuario: str\l+ nombre: str\l+ rol: str\l+ doctor_id: str?\l+ paciente_id: int?\l}"];
+  Doctor [label="{Doctor|+ id: str\l+ nombre: str\l+ especialidad: str\l+ activo: bool\l}"];
+  Paciente [label="{Paciente|+ id: int (clave PAC-000001)\l+ nombre: str\l+ telefono: str\l+ correo: str\l}"];
+  CitaMedica [label="{CitaMedica|+ id: int (folio)\l+ fecha: str\l+ inicio: int\l+ duracion: int\l+ especialidad: str\l+ estado: programada / cancelada /\l   pendiente_reagendar\l}"];
+  Ausencia [label="{Ausencia|+ id: int\l+ fecha: str\l+ motivo: str\l}"];
+  Notificacion [label="{Notificacion|+ id: int\l+ tipo: str\l+ mensaje: str\l+ leida: bool\l}"];
+
+  {rank=same; AutenticacionService; HospitalService;}
+  {rank=same; Medicos; Pacientes; Citas; Ausencias; ServicioBase;}
+
+  ManejadorHTTP -> Ruta [label="busca"];
+  Ruta -> Peticion [label="recibe", style=dashed];
+  Peticion -> HospitalService [style=dashed, label="usa"];
+  Peticion -> AutenticacionService [style=dashed, label="usa"];
+
+  edge [arrowhead=empty, color="#247d71"];
+  HospitalService -> Medicos;
+  HospitalService -> Pacientes;
+  HospitalService -> Citas;
+  HospitalService -> Ausencias;
+  HospitalService -> ServicioBase;
+
+  edge [arrowhead=normal, color="#527580"];
+  Citas -> Horarios [label="calcula con", style=dashed];
+  Horarios -> Intervalo [label="produce"];
+  AutenticacionService -> Usuario [label="gestiona"];
+  Medicos -> Doctor [label="gestiona"];
+  Pacientes -> Paciente [label="gestiona"];
+  Citas -> CitaMedica [label="gestiona"];
+  Ausencias -> Ausencia [label="registra"];
+  Pacientes -> Notificacion [label="consulta"];
+
+  edge [arrowhead=normal, color="#8aa0a8", fontcolor="#6d8794"];
+  CitaMedica -> Doctor [label="1"];
+  CitaMedica -> Paciente [label="1"];
+  Ausencia -> Doctor [label="1"];
+  Notificacion -> CitaMedica [label="1"];
+  Usuario -> Doctor [style=dashed, label="0..1"];
+  Usuario -> Paciente [style=dashed, label="0..1"];
+}
